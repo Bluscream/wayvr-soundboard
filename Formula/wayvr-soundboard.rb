@@ -8,15 +8,14 @@ class WayvrSoundboard < Formula
   version "0.2.0"
   license "MIT"
 
-  on_linux do
-    on_intel do
-      url "https://github.com/Bluscream/wayvr-soundboard/releases/download/v0.2.0/wayvr-soundboard-x86_64-linux"
-      sha256 "f58937ae78ae52bb6bed5b12363f535159e35c7fae6ed53937aad613523101fe"
-    end
-    on_arm do
-      url "https://github.com/Bluscream/wayvr-soundboard/releases/download/v0.2.0/wayvr-soundboard-aarch64-linux"
-      sha256 "67af257b96c91c72e7b0f6fef0b0dc72759917f93bf25a59f97063eba8b62363"
-    end
+  # Top-level url: Homebrew validates every tap formula for all platforms, macOS included.
+  # `depends_on :linux` below still refuses to install anywhere but Linux.
+  url "https://github.com/Bluscream/wayvr-soundboard/releases/download/v0.2.0/wayvr-soundboard-x86_64-linux"
+  sha256 "f58937ae78ae52bb6bed5b12363f535159e35c7fae6ed53937aad613523101fe"
+
+  on_arm do
+    url "https://github.com/Bluscream/wayvr-soundboard/releases/download/v0.2.0/wayvr-soundboard-aarch64-linux"
+    sha256 "67af257b96c91c72e7b0f6fef0b0dc72759917f93bf25a59f97063eba8b62363"
   end
 
   depends_on :linux
