@@ -178,7 +178,7 @@ fn slug(name: &str) -> String {
 
 /// Node names go into a quoted SPA-JSON string; anything that could break out of it, or
 /// that would have to be altered to fit, is refused rather than silently changed.
-fn validate_app_name(name: &str) -> Result<()> {
+pub(crate) fn validate_app_name(name: &str) -> Result<()> {
     let bad = name.is_empty()
         || name
             .chars()

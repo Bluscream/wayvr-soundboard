@@ -9,7 +9,8 @@ url="https://github.com/Bluscream/wayvr-soundboard"
 license=('MIT')
 depends=('pipewire' 'wireplumber' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'git')
-optdepends=('wayvr: the VR overlay that shows the panel')
+optdepends=('wayvr: the VR overlay that shows the panel'
+            'xdg-utils: the settings panel buttons that open the config and sound folder')
 provides=("$_name=${pkgver%%.r*}")
 conflicts=("$_name")
 source=("$_name::git+$url.git")

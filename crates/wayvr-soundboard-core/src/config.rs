@@ -16,13 +16,12 @@ pub struct Config {
     /// Top-level folder names whose subfolders become separate tabs
     /// (`Sounds/Teamspeak/x.mp3` -> tab "Teamspeak" instead of "Sounds").
     pub split_dirs: Vec<String>,
-    /// Volume change per press of "Vol -" / "Vol +", in percent.
+    /// Volume change per press of a volume "-" / "+" button, in percent.
     pub volume_step: u16,
     /// Upper volume limit in percent; above 100 PipeWire amplifies and may clip.
     pub volume_max: u16,
     /// Longest button label before it is cut off with an ellipsis.
     pub label_max_chars: usize,
-    /// Sound buttons per page; bigger tabs get Prev/Next buttons so the panel never grows
     /// Opt-in pagination: at most this many sound buttons per page, with Prev/Next buttons.
     /// Unset (the default) puts every sound of a tab on one page; VR has room to spare.
     #[serde(skip_serializing_if = "Option::is_none")]

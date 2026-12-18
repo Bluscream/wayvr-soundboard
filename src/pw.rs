@@ -324,7 +324,7 @@ pub fn recording_apps() -> Result<Vec<String>> {
                 .as_str()
                 .map(str::to_owned)
         })
-        .filter(|a| !a.starts_with("wayvr_soundboard") && !a.is_empty())
+        .filter(|a| !a.is_empty())
         .collect();
     apps.sort_unstable();
     apps.dedup();

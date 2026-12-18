@@ -114,7 +114,7 @@ impl Setting {
             key: self.key(),
             value: value.to_owned(),
         };
-        if self == Self::PageSize && value.eq_ignore_ascii_case("off") {
+        if self == Self::PageSize && value.trim().eq_ignore_ascii_case("off") {
             cfg.page_size = None;
             return Ok(());
         }

@@ -23,6 +23,7 @@ const BUILTIN_PANELS: &[&str] = &[
     "edit",
     "grab-help",
     "keyboard",
+    "osd",
     "screencast",
     "toast",
     "watch",
@@ -78,7 +79,14 @@ pub struct Answers {
 }
 
 pub fn resolve(paths: &Paths, flags: &Flags) -> Result<Answers> {
-    let interactive = !flags.yes && std::io::stdin().is_terminal();
+    // dialoguer reads stdin but draws on stderr, so both must be a terminal.
+    let interactive =
+        !flags.yes && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    for app in &flags.routes {
+        // Fail before installing anything rather than after.
+        crate::install::validate_app_name(app)?;
+    }
+    let fresh = !paths.config_file().exists();
     let cfg = Config::load(&paths.config_file())?;
     let theme = ColorfulTheme::default();
     if interactive {
@@ -88,8 +96,8 @@ pub fn resolve(paths: &Paths, flags: &Flags) -> Result<Answers> {
     }
     Ok(Answers {
         sound_dirs: sound_dirs(flags, &cfg, interactive, &theme)?,
-        extra_panels: extra_panels(paths, flags, &cfg, interactive, &theme)?,
-        paging: paging(flags, interactive, &theme)?,
+        extra_panels: extra_panels(paths, flags, &cfg, fresh, interactive, &theme)?,
+        paging: paging(flags, &cfg, interactive, &theme)?,
         routes: routes(flags, interactive, &theme)?,
     })
 }
@@ -107,9 +115,11 @@ fn sound_dirs(
     interactive: bool,
     theme: &ColorfulTheme,
 ) -> Result<Vec<PathBuf>> {
-    let dirs = if !flags.sound_dirs.is_empty() {
-        flags.sound_dirs.clone()
-    } else if !cfg.sound_dirs.is_empty() {
+    if !flags.sound_dirs.is_empty() {
+        // Given explicitly: must exist, so a typo is reported instead of creating a folder.
+        return Ok(flags.sound_dirs.clone());
+    }
+    let dirs = if !cfg.sound_dirs.is_empty() {
         // Already configured (re-run / upgrade): nothing to ask.
         return Ok(Vec::new());
     } else if interactive {
@@ -138,7 +148,7 @@ fn expand_home(s: &str) -> PathBuf {
 }
 
 /// Custom panels the user already has: XML files in `theme/gui` that are neither WayVR's
-/// built-ins nor ours, plus anything another `conf.d` file registers.
+/// built-ins nor ours.
 fn existing_custom_panels(paths: &Paths) -> BTreeSet<String> {
     let ours = [PANEL.to_owned(), format!("{PANEL}-settings")];
     let mut found = BTreeSet::new();
@@ -160,6 +170,7 @@ fn extra_panels(
     paths: &Paths,
     flags: &Flags,
     cfg: &Config,
+    fresh: bool,
     interactive: bool,
     theme: &ColorfulTheme,
 ) -> Result<Vec<String>> {
@@ -174,8 +185,9 @@ fn extra_panels(
         return Ok(Vec::new());
     }
     if !interactive {
-        // Keeping them registered is the safe default: WayVR has only one panel list.
-        return Ok(new);
+        // On a first install keeping them registered is the safe default (WayVR has only one
+        // panel list). Later runs never add panels unasked: the user may have dropped them.
+        return Ok(if fresh { new } else { Vec::new() });
     }
     let picked = MultiSelect::with_theme(theme)
         .with_prompt("Keep these WayVR panels of yours registered? (space toggles, enter confirms)")
@@ -185,28 +197,47 @@ fn extra_panels(
     Ok(picked.into_iter().map(|i| new[i].clone()).collect())
 }
 
-fn paging(flags: &Flags, interactive: bool, theme: &ColorfulTheme) -> Result<Paging> {
+/// Paging values the wizard accepts; the same range `set page_size` enforces.
+const PAGE_SIZE_RANGE: std::ops::RangeInclusive<usize> = 1..=1000;
+
+fn paging(flags: &Flags, cfg: &Config, interactive: bool, theme: &ColorfulTheme) -> Result<Paging> {
     if flags.no_paging {
         return Ok(Paging::Off);
     }
     if let Some(n) = flags.page_size {
-        return Ok(Paging::PerPage(n.max(1)));
+        anyhow::ensure!(
+            PAGE_SIZE_RANGE.contains(&n),
+            "--page-size must be between {} and {}",
+            PAGE_SIZE_RANGE.start(),
+            PAGE_SIZE_RANGE.end()
+        );
+        return Ok(Paging::PerPage(n));
     }
     if !interactive {
         return Ok(Paging::Unchanged);
     }
     let paged = Confirm::with_theme(theme)
-        .with_prompt("Split big tabs into pages? (VR has room, so the default is no)")
-        .default(false)
+        .with_prompt(
+            "Split big tabs into pages? (VR has room, so this is off unless you had it on)",
+        )
+        // Re-running install (the documented update) must keep the current choice.
+        .default(cfg.page_size.is_some())
         .interact()?;
     if !paged {
         return Ok(Paging::Off);
     }
     let n: usize = Input::with_theme(theme)
         .with_prompt("Sound buttons per page")
-        .default(30)
+        .default(cfg.page_size.unwrap_or(30))
+        .validate_with(|n: &usize| {
+            if PAGE_SIZE_RANGE.contains(n) {
+                Ok(())
+            } else {
+                Err("between 1 and 1000")
+            }
+        })
         .interact_text()?;
-    Ok(Paging::PerPage(n.max(1)))
+    Ok(Paging::PerPage(n))
 }
 
 fn routes(flags: &Flags, interactive: bool, theme: &ColorfulTheme) -> Result<Vec<String>> {
@@ -246,6 +277,7 @@ mod tests {
 
     #[test]
     fn non_interactive_uses_flags_and_safe_defaults() -> Result<()> {
+        let cfg = Config::default();
         let flags = Flags {
             no_paging: true,
             routes: vec!["Discord".into()],
@@ -253,7 +285,7 @@ mod tests {
             ..Flags::default()
         };
         assert_eq!(
-            paging(&flags, false, &ColorfulTheme::default())?,
+            paging(&flags, &cfg, false, &ColorfulTheme::default())?,
             Paging::Off
         );
         assert_eq!(
@@ -264,12 +296,20 @@ mod tests {
             page_size: Some(0),
             ..Flags::default()
         };
+        assert!(
+            paging(&flags, &cfg, false, &ColorfulTheme::default()).is_err(),
+            "0 is out of range"
+        );
+        let flags = Flags {
+            page_size: Some(20),
+            ..Flags::default()
+        };
         assert_eq!(
-            paging(&flags, false, &ColorfulTheme::default())?,
-            Paging::PerPage(1)
+            paging(&flags, &cfg, false, &ColorfulTheme::default())?,
+            Paging::PerPage(20)
         );
         assert_eq!(
-            paging(&Flags::default(), false, &ColorfulTheme::default())?,
+            paging(&Flags::default(), &cfg, false, &ColorfulTheme::default())?,
             Paging::Unchanged,
             "unasked: config unchanged"
         );

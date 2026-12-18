@@ -35,7 +35,7 @@ enum Cmd {
         /// Other WayVR custom panel to keep registered, e.g. your own `actions` (repeatable).
         #[arg(long = "extra-panel", value_name = "NAME")]
         extra_panels: Vec<String>,
-        /// Do not register any of your other WayVR panels.
+        /// Do not add any of your other WayVR panels (ones already in the config stay).
         #[arg(long, conflicts_with = "extra_panels")]
         no_extra_panels: bool,
         /// Split big tabs into pages of this many buttons.
@@ -51,7 +51,7 @@ enum Cmd {
         #[arg(long)]
         no_route: bool,
         /// Do not ask anything; use the options given and defaults for the rest.
-        #[arg(long, short = 'y')]
+        #[arg(long, short = 'y', overrides_with = "yes")]
         yes: bool,
     },
     /// Remove the virtual mic, the panel and all app routes.
@@ -238,10 +238,17 @@ fn set(paths: &Paths, key: &str, value: &str) -> Result<()> {
         let keys: Vec<&str> = Setting::ALL.iter().map(|s| s.key()).collect();
         format!("unknown setting {key:?}; one of {}", keys.join(", "))
     })?;
-    let mut cfg = Config::load(&paths.config_file())?;
+    let old = Config::load(&paths.config_file())?;
+    if old.sound_dirs.is_empty() {
+        bail!("no sound folder configured; run `wayvr-soundboard install` first");
+    }
+    let mut cfg = old.clone();
     setting.apply(&mut cfg, value)?;
-    write_file(&paths.config_file(), &cfg.to_toml()?)?;
-    do_scan(paths, &cfg)?;
+    // Only rewrite (and lose hand-written comments) when the value really changes.
+    if cfg != old {
+        write_file(&paths.config_file(), &cfg.to_toml()?)?;
+        do_scan(paths, &cfg)?;
+    }
     let shown = setting.display(&cfg);
     pw::set_panel_text(&format!("{PANEL}-settings"), &setting.label_id(), &shown);
     println!("{} = {shown}", setting.key());
@@ -292,9 +299,8 @@ fn current_volumes(paths: &Paths) -> Result<Volumes> {
 }
 
 fn volume(paths: &Paths, channel: Option<&str>, change: &str) -> Result<()> {
-    let cfg = Config::load(&paths.config_file())?;
-    let now = current_volumes(paths)?;
     let Some(name) = channel else {
+        let now = current_volumes(paths)?;
         println!(
             "send {}\nlisten {}",
             now.send.percent(),
@@ -302,9 +308,22 @@ fn volume(paths: &Paths, channel: Option<&str>, change: &str) -> Result<()> {
         );
         return Ok(());
     };
-    let ch = Channel::parse(name)
-        .with_context(|| format!("{name:?} is not a volume; use `send` or `listen`"))?;
-    let cur = now.get(ch);
+    match Channel::parse(name) {
+        Some(ch) => change_volume(paths, ch, change),
+        // 0.1 form `vol up|down|N` (old panels, scripts): applies to both volumes.
+        None if change == "get" => {
+            for ch in Channel::ALL {
+                change_volume(paths, ch, name)?;
+            }
+            Ok(())
+        }
+        None => bail!("{name:?} is not a volume; use `send` or `listen`"),
+    }
+}
+
+fn change_volume(paths: &Paths, ch: Channel, change: &str) -> Result<()> {
+    let cfg = Config::load(&paths.config_file())?;
+    let cur = current_volumes(paths)?.get(ch);
     let new = match change {
         "get" => {
             println!("{}", cur.percent());
@@ -320,7 +339,7 @@ fn volume(paths: &Paths, channel: Option<&str>, change: &str) -> Result<()> {
     };
     write_file(&paths.volume_file(ch), &format!("{}\n", new.percent()))?;
     pw::apply_volume_live(ch, new)?;
-    println!("{}", new.percent());
+    println!("{} {}", ch.name(), new.percent());
     Ok(())
 }
 

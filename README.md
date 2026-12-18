@@ -125,7 +125,8 @@ Your main audio is never restarted, and your real devices' settings are not touc
 | Linux (x86_64 or aarch64) with **PipeWire** + **WirePlumber** | The virtual mic and playback (`pipewire`, `pw-play`, `pw-link`, `pw-dump`, `pw-metadata`, `wpctl` ship with PipeWire). mp3 and opus playback needs a recent libsndfile (any current distro). |
 | **systemd** user session | Runs the virtual mic in the background |
 | **[WayVR](https://github.com/wayvr-org/wayvr)** | Shows the panel in VR (tested with 26.8) |
-| *Optional:* `wayvrctl` from the [WayVR releases](https://github.com/wayvr-org/wayvr/releases) | Live volume numbers in the panel |
+| *Optional:* `wayvrctl` from the [WayVR releases](https://github.com/wayvr-org/wayvr/releases) | Live volume numbers and settings values in the panels |
+| *Optional:* `xdg-open` (`xdg-utils`) | The settings panel's "open config" / "open sound folder" buttons |
 
 WayVR and PipeWire are Linux-only, so this tool is too.
 
@@ -143,9 +144,9 @@ which asks a few questions:
 
 | Question | Skip it with |
 | :--- | :--- |
-| Folder with your sounds (default `~/Music/Soundboard`) | `--sounds DIR` (repeatable) |
+| Folder with your sounds (default `Soundboard` in your music folder, usually `~/Music/Soundboard`; created if missing) | `--sounds DIR` (repeatable; must exist) |
 | Keep your own WayVR panels registered? | `--extra-panel NAME` (repeatable) or `--no-extra-panels` |
-| Split big tabs into pages? (default no) | `--page-size N` or `--no-paging` |
+| Split big tabs into pages? (default: your current setting, off on a new install) | `--page-size N` or `--no-paging` |
 | Which running apps should hear the soundboard? | `--route APP` (repeatable) or `--no-route` |
 
 Pass options after `bash -s --`, for example fully unattended:
@@ -154,8 +155,9 @@ Pass options after `bash -s --`, for example fully unattended:
 curl -fsSL https://raw.githubusercontent.com/Bluscream/wayvr-soundboard/main/install.sh | bash -s -- --sounds ~/Sounds --route VRChat.exe --yes
 ```
 
-`--yes` answers everything you did not pass with the defaults; without a terminal the script uses
-it automatically.
+`--yes` answers everything you did not pass with the defaults; without a terminal (CI, `ssh` without
+`-t`) the setup does that by itself. On an existing setup, questions default to your current
+choices, so pressing Enter through them changes nothing.
 
 ### Package managers
 
@@ -234,7 +236,8 @@ Hover any icon to see its name.
 ### Settings
 
 The gear opens **Soundboard settings**: pick a value and it applies at once (the main panel reloads
-by itself).
+by itself; on very large or network sound folders press ⇄ Reload if the layout did not change yet).
+The current values update live with `wayvrctl`; without it they refresh when WayVR restarts.
 
 | Setting | Choices | Same as |
 | :--- | :--- | :--- |
@@ -280,7 +283,7 @@ Soundboard/
 | `wayvr-soundboard scan` | Rescans the folders and rewrites the panel. |
 | `wayvr-soundboard play ID\|FILE` | Plays a sound by panel id or file path (`./123` for a file named `123`). |
 | `wayvr-soundboard stop` | Stops all soundboard sounds. |
-| `wayvr-soundboard vol [send\|listen] [up\|down\|get\|PERCENT]` | `vol` shows both volumes; `vol send up`, `vol listen 80`, … change one. |
+| `wayvr-soundboard vol [send\|listen] [up\|down\|get\|PERCENT]` | `vol` shows both volumes; `vol send up`, `vol listen 80`, … change one; `vol up` (the 0.1 form) changes both. |
 | `wayvr-soundboard route APP` | Switches an app to the soundboard mic now and remembers it from the next login on. |
 | `wayvr-soundboard set KEY VALUE` | Changes a setting, like the settings panel does (`page_size`, `volume_step`, `volume_max`, `label_max_chars`). |
 | `wayvr-soundboard open config\|sounds` | Opens `config.toml` or the first sound folder on the desktop. |
@@ -302,8 +305,9 @@ label_max_chars = 28        # longer names are shortened with "…"
 extra_panels = []           # your own WayVR custom panels to keep registered
 ```
 
-Run `wayvr-soundboard scan` (or press ⟳ Rescan) after editing it. Re-running `install`
-only rewrites this file when you pass new folders or panels.
+Run `wayvr-soundboard scan` (or press ⟳ Rescan) after editing it. Re-running `install` or a
+settings button only rewrites this file when a value actually changes (it is then rewritten without
+comments).
 
 **Your own WayVR panels:** WayVR reads a single `custom_panels` list, which this tool writes. If you
 have hand-made panels in `~/.config/wayvr/theme/gui/`, list them in `extra_panels` (or pass

@@ -30,6 +30,7 @@ die() {
 
 main() {
     local arch base asset
+    [[ "$(uname -s)" == Linux ]] || die "wayvr-soundboard is Linux-only (WayVR and PipeWire are)"
     arch="$(uname -m)"
     case "$arch" in
     x86_64 | aarch64) ;;
@@ -55,11 +56,12 @@ main() {
     printf 'Installed %s (%s)\n\n' "$BIN_DIR/wayvr-soundboard" "$("$BIN_DIR/wayvr-soundboard" --version)"
 
     # `curl | bash` feeds this script through stdin, so the setup questions read the terminal
-    # directly. Without a terminal (CI, ssh without -t) everything falls back to --yes.
+    # directly. Without a terminal (CI, ssh without -t) stdin stays the pipe, and the setup
+    # answers everything with defaults by itself.
     if [[ -r /dev/tty ]] && { : </dev/tty; } 2>/dev/null; then
         "$BIN_DIR/wayvr-soundboard" install "$@" </dev/tty
     else
-        "$BIN_DIR/wayvr-soundboard" install --yes "$@"
+        "$BIN_DIR/wayvr-soundboard" install "$@" </dev/null
     fi
 
     case ":$PATH:" in
