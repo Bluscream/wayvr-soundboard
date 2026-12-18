@@ -5,15 +5,14 @@ class WayvrSoundboard < Formula
   homepage "https://github.com/Bluscream/wayvr-soundboard"
   license "MIT"
 
-  # Filled in at release time: `shasum -a 256 wayvr-soundboard-*-linux`.
   on_linux do
     on_intel do
       url "https://github.com/Bluscream/wayvr-soundboard/releases/download/v0.1.0/wayvr-soundboard-x86_64-linux"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "1b42640ed497a9e68dc3d799ed8c29c79fa0df0b3f8cd0b0c6b99dfa4f34ef3c"
     end
     on_arm do
       url "https://github.com/Bluscream/wayvr-soundboard/releases/download/v0.1.0/wayvr-soundboard-aarch64-linux"
-      sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      sha256 "71fb852883753825d6e1637bcad2ddeb679cc5ad88f9e50731fb6246f5af2465"
     end
   end
 
