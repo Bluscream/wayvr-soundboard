@@ -1,5 +1,5 @@
 # Homebrew (Linuxbrew) formula, e.g. for Bazzite / immutable distros.
-# Put it in a tap: brew tap <you>/tap && cp this to $(brew --repo <you>/tap)/Formula/
+# This repository doubles as a tap: brew tap bluscream/wayvr-soundboard https://github.com/Bluscream/wayvr-soundboard
 class WayvrSoundboard < Formula
   desc "Soundboard panel for WayVR that plays into a PipeWire virtual microphone"
   homepage "https://github.com/Bluscream/wayvr-soundboard"

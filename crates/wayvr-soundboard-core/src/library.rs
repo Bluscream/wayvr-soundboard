@@ -7,10 +7,9 @@ use walkdir::WalkDir;
 
 use crate::Error;
 
-/// File extensions `pw-play` (libsndfile / ffmpeg backends) can decode.
-const EXTENSIONS: &[&str] = &[
-    "mp3", "wav", "ogg", "oga", "flac", "opus", "m4a", "aac", "mp4", "webm", "mka",
-];
+/// File extensions `pw-play` decodes (through libsndfile). Verified against PipeWire 1.6:
+/// m4a/aac/mp4/webm/mka are rejected with "Format not recognised", so they are not listed.
+pub const EXTENSIONS: &[&str] = &["mp3", "wav", "ogg", "oga", "flac", "opus"];
 
 /// Tab for files lying directly in a scanned root folder.
 pub const OTHER_TAB: &str = "Other";
@@ -62,6 +61,19 @@ pub fn is_audio(path: &Path) -> bool {
         .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
+/// The path's components as strings, or `None` when any of them is not valid UTF-8 or
+/// contains a control character.
+fn clean_components(rel: &Path) -> Option<Vec<String>> {
+    rel.components()
+        .map(|c| {
+            c.as_os_str()
+                .to_str()
+                .filter(|s| !s.chars().any(char::is_control))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
 /// The tab a file belongs to, from its path components relative to the scanned root.
 fn tab_name(rel: &[String], split_dirs: &[String]) -> String {
     match rel {
@@ -95,10 +107,11 @@ pub fn scan(roots: &[PathBuf], split_dirs: &[String]) -> Result<Library, Error> 
             let Ok(rel) = path.strip_prefix(root) else {
                 continue;
             };
-            let parts: Vec<String> = rel
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect();
+            // The sound list is one path per line and names end up in the panel XML, so
+            // paths that are not UTF-8 or contain control characters (newlines!) are skipped.
+            let Some(parts) = clean_components(rel) else {
+                continue;
+            };
             let title = path
                 .file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -112,7 +125,10 @@ pub fn scan(roots: &[PathBuf], split_dirs: &[String]) -> Result<Library, Error> 
     }
     let mut tabs: Vec<Tab> = tabs
         .into_iter()
-        .map(|(name, sounds)| Tab { name, sounds })
+        .map(|(name, mut sounds)| {
+            sounds.sort_by_cached_key(|s| s.title.to_lowercase());
+            Tab { name, sounds }
+        })
         .collect();
     tabs.sort_by_cached_key(|t| {
         (
@@ -145,11 +161,16 @@ pub fn label(title: &str, max_chars: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// Latin, Greek, Cyrillic and common punctuation render; symbols and emoji above U+2000
-/// (except currency signs) do not.
+/// Emoji and pictographs render as empty boxes in WayVR's panel font; everything else
+/// (Latin, Cyrillic, CJK, …) is kept. Control characters never reach a label.
 fn renders_in_panel_font(c: char) -> bool {
     let cp = u32::from(c);
-    cp < 0x2000 || (0x20A0..0x2190).contains(&cp)
+    let emoji = (0x1F000..=0x1FAFF).contains(&cp) // pictographs, emoticons, transport, …
+        || (0x2600..=0x27BF).contains(&cp)        // misc symbols, dingbats
+        || (0x2B00..=0x2BFF).contains(&cp)        // arrows/stars used as emoji
+        || (0xFE00..=0xFE0F).contains(&cp)        // variation selectors
+        || cp == 0x200D; // zero-width joiner
+    !emoji && !c.is_control()
 }
 
 #[cfg(test)]
@@ -185,6 +206,13 @@ mod tests {
         assert_eq!(label("💬", 28), "?");
         assert_eq!(label("abcdefghij", 5), "abcd…");
         assert_eq!(label("Price 5€", 28), "Price 5€");
+        assert_eq!(
+            label("ドラム ロール", 28),
+            "ドラム ロール",
+            "CJK must survive"
+        );
+        assert_eq!(label("ok 👍🏽 ⭐", 28), "ok");
+        assert_eq!(label("tab\there", 28), "tabhere");
     }
 
     #[test]
@@ -193,6 +221,10 @@ mod tests {
         assert!(is_audio(Path::new("dir/b.opus")));
         assert!(!is_audio(Path::new("Soundboard.xml")));
         assert!(!is_audio(Path::new("noext")));
+        // Regression: pw-play cannot decode these, so they must not get dead buttons.
+        for bad in ["a.m4a", "a.aac", "a.webm", "a.mp4", "a.mka"] {
+            assert!(!is_audio(Path::new(bad)), "{bad}");
+        }
     }
 
     #[test]
@@ -221,6 +253,32 @@ mod tests {
             .collect();
         assert_eq!(ts, ["a", "b"]);
         assert_eq!(lib.len(), 5, "the .jpg must not be picked up");
+        Ok(())
+    }
+
+    #[test]
+    fn skips_names_with_control_characters() -> Result<(), Box<dyn std::error::Error>> {
+        // Regression: a newline in a file name shifted every later id in sounds.list.
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("ok.mp3"), b"")?;
+        std::fs::write(dir.path().join("bad\nname.mp3"), b"")?;
+        std::fs::create_dir(dir.path().join("tab\x07"))?;
+        std::fs::write(dir.path().join("tab\x07/inner.mp3"), b"")?;
+        let lib = scan(&[dir.path().to_path_buf()], &[])?;
+        let titles: Vec<&str> = lib.sounds().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["ok"]);
+        Ok(())
+    }
+
+    #[test]
+    fn sorts_sounds_case_insensitively() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        for f in ["b.mp3", "A.mp3", "c.mp3"] {
+            std::fs::write(dir.path().join(f), b"")?;
+        }
+        let lib = scan(&[dir.path().to_path_buf()], &[])?;
+        let titles: Vec<&str> = lib.sounds().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["A", "b", "c"]);
         Ok(())
     }
 

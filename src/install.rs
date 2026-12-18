@@ -6,13 +6,13 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use log::{info, warn};
-use wayvr_soundboard_core::Config;
+use wayvr_soundboard_core::{Config, MARKER};
 
-use crate::paths::{Paths, UNIT, write_file};
+use crate::paths::{Paths, UNIT, remove_owned, write_file, write_owned};
 use crate::pw;
 
 const PIPEWIRE_CONF: &str = include_str!("../assets/wayvr-soundboard.conf");
-const UNIT_FILE: &str = include_str!("../assets/wayvr-soundboard-mic.service");
+const UNIT_TEMPLATE: &str = include_str!("../assets/wayvr-soundboard-mic.service");
 
 pub struct InstallOptions {
     pub sound_dirs: Vec<PathBuf>,
@@ -31,8 +31,39 @@ fn systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Writes the config (merging new folders/panels into an existing one), the PipeWire
-/// config and the systemd unit, then starts the virtual mic.
+/// Absolute path of the `pipewire` binary on `PATH`. systemd needs an absolute path, and it
+/// is not `/usr/bin` everywhere (NixOS keeps it in the profile).
+fn pipewire_binary() -> Result<PathBuf> {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| d.join("pipewire"))
+        .find(|c| c.is_file())
+        .context("the `pipewire` program was not found on PATH; is PipeWire installed?")
+}
+
+fn unit_file(pipewire: &Path) -> String {
+    UNIT_TEMPLATE.replace("@PIPEWIRE@", &pipewire.to_string_lossy())
+}
+
+/// Other WayVR `conf.d` files that also set `custom_panels`; WayVR keeps only one list, so
+/// their panels would silently disappear.
+fn competing_panel_lists(paths: &Paths) -> Vec<PathBuf> {
+    let ours = paths.panel_registration();
+    let Ok(entries) = std::fs::read_dir(paths.wayvr_dir.join("conf.d")) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| *p != ours)
+        .filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("custom_panels")))
+        .collect()
+}
+
+/// Writes the config (merging new folders/panels into an existing one), the PipeWire config
+/// and the systemd unit, and (re)starts the virtual mic only when something changed.
 pub fn install(paths: &Paths, opts: InstallOptions) -> Result<Config> {
     let mut cfg = Config::load(&paths.config_file())?;
     for dir in opts.sound_dirs {
@@ -50,20 +81,42 @@ pub fn install(paths: &Paths, opts: InstallOptions) -> Result<Config> {
     if cfg.sound_dirs.is_empty() {
         bail!("no sound folder configured; pass --sounds <FOLDER>");
     }
-    write_file(&paths.config_file(), &cfg.to_toml()?)?;
-    write_file(&paths.pipewire_conf, PIPEWIRE_CONF)?;
-    write_file(&paths.unit_file, UNIT_FILE)?;
+    let unit = unit_file(&pipewire_binary()?);
+    // Only rewritten when the merged result differs, so hand edits (and comments) survive
+    // a plain re-run.
+    if !paths.config_file().exists() || Config::load(&paths.config_file())? != cfg {
+        write_file(&paths.config_file(), &cfg.to_toml()?)?;
+    }
+    let changed =
+        write_owned(&paths.pipewire_conf, PIPEWIRE_CONF)? | write_owned(&paths.unit_file, &unit)?;
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", UNIT])?;
-    // restart, not start: an upgrade must pick up a changed PipeWire config.
-    systemctl(&["restart", UNIT])?;
-    info!("virtual mic service {UNIT} enabled and running");
+    if changed {
+        // restart, not start: an upgrade must pick up a changed PipeWire config.
+        systemctl(&["restart", UNIT])?;
+        info!("virtual mic service {UNIT} (re)started");
+    } else {
+        systemctl(&["start", UNIT])?;
+        info!("virtual mic service {UNIT} is running (unchanged)");
+    }
+    for other in competing_panel_lists(paths) {
+        warn!(
+            "{} also sets custom_panels; WayVR keeps only one list. Move its panels into \
+             extra_panels in {} so they keep working.",
+            other.display(),
+            paths.config_file().display()
+        );
+    }
     Ok(cfg)
 }
 
-/// Removes everything `install`, `scan` and `route` created. The config folder (sound
-/// folders, volume) is kept unless `purge` is set.
+/// Removes everything `install`, `scan` and `route` created; files without the
+/// [`MARKER`] are left alone. The config folder is kept unless `purge` is set.
 pub fn uninstall(paths: &Paths, purge: bool) -> Result<()> {
+    let stopped = pw::stop_all();
+    if stopped > 0 {
+        info!("stopped {stopped} playing sound(s)");
+    }
     if let Err(e) = systemctl(&["disable", "--now", UNIT]) {
         warn!("{e:#}");
     }
@@ -75,28 +128,18 @@ pub fn uninstall(paths: &Paths, purge: bool) -> Result<()> {
     ];
     files.extend(route_rules(paths));
     for f in files {
-        remove_if_exists(&f)?;
+        remove_owned(&f)?;
     }
     if let Err(e) = systemctl(&["daemon-reload"]) {
         warn!("{e:#}");
     }
+    info!("apps routed to the soundboard mic fall back to your default mic after a restart");
     if purge && paths.config_dir.exists() {
         std::fs::remove_dir_all(&paths.config_dir)
             .with_context(|| format!("cannot remove {}", paths.config_dir.display()))?;
         info!("removed {}", paths.config_dir.display());
     }
     Ok(())
-}
-
-fn remove_if_exists(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            info!("removed {}", path.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("cannot remove {}", path.display())),
-    }
 }
 
 fn route_rules(paths: &Paths) -> Vec<PathBuf> {
@@ -107,12 +150,11 @@ fn route_rules(paths: &Paths) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| {
-            // Only files this tool wrote: route_rule() always uses exactly this pattern.
-            let ours = p
+            let named = p
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with("60-wayvr-soundboard-"));
-            ours && p.extension().is_some_and(|e| e == "conf")
+            named && p.extension().is_some_and(|e| e == "conf")
         })
         .collect()
 }
@@ -132,32 +174,42 @@ fn slug(name: &str) -> String {
     s.trim_matches('-').to_owned()
 }
 
+/// Node names go into a quoted SPA-JSON string; anything that could break out of it, or
+/// that would have to be altered to fit, is refused rather than silently changed.
+fn validate_app_name(name: &str) -> Result<()> {
+    let bad = name.is_empty()
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == '"' || c == '\\');
+    if bad || slug(name).is_empty() {
+        bail!("invalid application name {name:?}");
+    }
+    Ok(())
+}
+
 /// WirePlumber rule pointing the app's microphone stream at the virtual mic.
 fn route_rule(node_name: &str) -> String {
-    let quoted = node_name.replace(['"', '\\'], "");
     format!(
-        "# GENERATED by wayvr-soundboard: {quoted} records from \"VR Soundboard Mic\".\n\
-         stream.rules = [\n  {{\n    matches = [\n      {{ node.name = \"{quoted}\", media.class = \"Stream/Input/Audio\" }}\n    ]\n    \
+        "# {MARKER}: {node_name} records from \"VR Soundboard Mic\".\n\
+         stream.rules = [\n  {{\n    matches = [\n      {{ node.name = \"{node_name}\", media.class = \"Stream/Input/Audio\" }}\n    ]\n    \
          actions = {{\n      update-props = {{\n        target.object = \"{}\"\n      }}\n    }}\n  }}\n]\n",
         pw::MIC_SOURCE
     )
 }
 
-/// Makes `node_name` (e.g. `VRChat.exe`) record from the virtual mic, now and in future.
+/// Makes `node_name` (e.g. `VRChat.exe`) record from the virtual mic: right now, and from
+/// WirePlumber's next start on (usually the next login).
 pub fn route(paths: &Paths, node_name: &str) -> Result<()> {
-    let id = slug(node_name);
-    if id.is_empty() {
-        bail!("invalid application name {node_name:?}");
-    }
-    let rule = paths.route_rule(&id);
-    write_file(&rule, &route_rule(node_name))?;
+    validate_app_name(node_name)?;
+    let rule = paths.route_rule(&slug(node_name));
+    write_owned(&rule, &route_rule(node_name))?;
     info!(
-        "wrote {} (WirePlumber loads it on its next start)",
+        "wrote {}; WirePlumber applies it from its next start (usually your next login)",
         rule.display()
     );
     match pw::relink_app(node_name) {
-        Ok(n) => info!("{node_name} is recording from VR Soundboard Mic now ({n} new link(s))"),
-        Err(e) => warn!("not rewired live: {e:#}"),
+        Ok(n) => info!("{node_name} is recording from VR Soundboard Mic now ({n} input(s))"),
+        Err(e) => warn!("not rewired right now: {e:#}"),
     }
     Ok(())
 }
@@ -174,9 +226,31 @@ mod tests {
     }
 
     #[test]
-    fn rule_targets_mic_and_strips_quotes() {
-        let r = route_rule("VRC\"hat.exe");
+    fn app_names_are_validated_not_rewritten() {
+        assert!(validate_app_name("VRChat.exe").is_ok());
+        // Regression: quotes were stripped (matching a different app) and newlines passed.
+        for bad in ["VRC\"hat", "a\\b", "a\nb", "", "..."] {
+            assert!(validate_app_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rule_targets_mic_and_is_marked() {
+        let r = route_rule("VRChat.exe");
         assert!(r.contains(r#"node.name = "VRChat.exe""#));
         assert!(r.contains(&format!("target.object = \"{}\"", pw::MIC_SOURCE)));
+        assert!(wayvr_soundboard_core::is_generated(&r));
+    }
+
+    #[test]
+    fn unit_uses_given_pipewire_and_relative_config() {
+        // Regression: /usr/bin/pipewire and %h/.config were hard-coded (broken on NixOS and
+        // with a custom XDG_CONFIG_HOME).
+        let u = unit_file(Path::new("/run/current-system/sw/bin/pipewire"));
+        assert!(
+            u.contains("ExecStart=/run/current-system/sw/bin/pipewire -c wayvr-soundboard.conf")
+        );
+        assert!(!u.contains("@PIPEWIRE@") && !u.contains("%h/.config"));
+        assert!(wayvr_soundboard_core::is_generated(&u));
     }
 }

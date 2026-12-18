@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -90,56 +91,106 @@ fn spawn_player(file: &Path, volume: Volume, to_mix: bool) -> Result<Child> {
 /// Plays `file` to the default output and into the mix sink at the same volume, and blocks
 /// until it ends. SIGUSR1 (WayVR sends it when the same button is pressed again), SIGTERM
 /// and SIGINT stop it early.
+///
+/// # Errors
+/// Fails when the file is missing, the mic cannot be started, or both players fail (for
+/// example because `pw-play` cannot decode the file).
 pub fn play(file: &Path, volume: Volume) -> Result<()> {
     if !file.is_file() {
         bail!("sound file {} does not exist", file.display());
     }
-    ensure_mix()?;
-    let children = [
-        spawn_player(file, volume, false)?,
-        spawn_player(file, volume, true)?,
-    ];
-    let pids: Arc<Mutex<Vec<Pid>>> = Arc::new(Mutex::new(
-        children
-            .iter()
-            .filter_map(|c| c.id().try_into().ok().and_then(Pid::from_raw))
-            .collect(),
-    ));
+    // Handlers first: a signal arriving while the players start must still stop them.
     let mut signals =
         Signals::new([SIGUSR1, SIGTERM, SIGINT]).context("cannot install signal handlers")?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let pids: Arc<Mutex<Vec<Pid>>> = Arc::new(Mutex::new(Vec::new()));
     let handle = signals.handle();
     let killer = {
-        let pids = Arc::clone(&pids);
+        let (pids, stopped) = (Arc::clone(&pids), Arc::clone(&stopped));
         thread::spawn(move || {
             if let Some(sig) = signals.forever().next() {
                 debug!("signal {sig}: stopping playback");
-                if let Ok(pids) = pids.lock() {
-                    for &pid in pids.iter() {
-                        // The player may already have exited; nothing to do then.
-                        let _ = kill_process(pid, Signal::TERM);
-                    }
-                }
+                stopped.store(true, Ordering::SeqCst);
+                kill_all(&pids);
             }
         })
     };
-    for mut child in children {
-        let status = child.wait().context("waiting for pw-play failed")?;
-        debug!("pw-play exited: {status}");
-    }
+    let result = run_players(file, volume, &pids, &stopped);
     handle.close();
     if killer.join().is_err() {
         warn!("signal thread panicked");
     }
+    result
+}
+
+fn kill_all(pids: &Mutex<Vec<Pid>>) {
+    if let Ok(pids) = pids.lock() {
+        for &pid in pids.iter() {
+            // The player may already have exited; nothing to do then.
+            let _ = kill_process(pid, Signal::TERM);
+        }
+    }
+}
+
+fn register(pids: &Mutex<Vec<Pid>>, stopped: &AtomicBool, child: &Child) {
+    if let Some(pid) = child.id().try_into().ok().and_then(Pid::from_raw)
+        && let Ok(mut list) = pids.lock()
+    {
+        list.push(pid);
+    }
+    // A stop that arrived before this player was registered still applies to it.
+    if stopped.load(Ordering::SeqCst) {
+        kill_all(pids);
+    }
+}
+
+fn run_players(
+    file: &Path,
+    volume: Volume,
+    pids: &Mutex<Vec<Pid>>,
+    stopped: &AtomicBool,
+) -> Result<()> {
+    ensure_mix()?;
+    let mut children = Vec::with_capacity(2);
+    for to_mix in [false, true] {
+        match spawn_player(file, volume, to_mix) {
+            Ok(child) => {
+                register(pids, stopped, &child);
+                children.push(child);
+            }
+            Err(e) => {
+                kill_all(pids);
+                return Err(e);
+            }
+        }
+    }
+    let mut failures = 0;
+    for mut child in children {
+        let status = child.wait().context("waiting for pw-play failed")?;
+        debug!("pw-play exited: {status}");
+        if !status.success() {
+            failures += 1;
+        }
+    }
+    if failures == 2 && !stopped.load(Ordering::SeqCst) {
+        bail!(
+            "pw-play could not play {} (unsupported or damaged file?)",
+            file.display()
+        );
+    }
     Ok(())
 }
 
-/// Process ids of running soundboard players, found through `/proc/*/cmdline`.
+/// Process ids of this user's running soundboard players, found through `/proc/*/cmdline`.
 fn player_pids() -> Vec<Pid> {
+    use std::os::unix::fs::MetadataExt as _;
+    let me = rustix::process::getuid().as_raw();
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
     entries
         .filter_map(Result::ok)
+        .filter(|e| e.metadata().is_ok_and(|m| m.uid() == me))
         .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
         .filter(|&pid| {
             std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| {
@@ -209,49 +260,66 @@ fn update_label(volume: Volume) {
     }
 }
 
-/// Reconnects a running application's mic input from whatever it records now to the
-/// virtual mic. Returns how many input ports were rewired.
-pub fn relink_app(node_name: &str) -> Result<usize> {
-    let links = run(Command::new("pw-link").arg("-l"))?;
-    let mic_port = format!("{MIC_SOURCE}:capture_FL");
-    let mut rewired = 0;
-    let mut current_input: Option<&str> = None;
-    let mut to_unlink = Vec::new();
-    let mut inputs = Vec::new();
+/// An application's input ports and the foreign sources currently linked into them, parsed
+/// from `pw-link -l`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AppInputs {
+    inputs: Vec<String>,
+    foreign: Vec<(String, String)>,
+}
+
+fn parse_links(links: &str, node_name: &str) -> AppInputs {
+    let mut out = AppInputs::default();
+    let mut current: Option<&str> = None;
     for line in links.lines() {
         if !line.starts_with(' ') {
-            current_input = line
+            current = line
                 .strip_prefix(node_name)
                 .filter(|r| r.starts_with(":input"))
                 .map(|_| line);
-            if let Some(port) = current_input {
-                inputs.push(port.to_owned());
+            if let Some(port) = current {
+                out.inputs.push(port.to_owned());
             }
-        } else if let (Some(input), Some(src)) = (current_input, line.trim().strip_prefix("|<- "))
+        } else if let (Some(input), Some(src)) = (current, line.trim().strip_prefix("|<- "))
             && !src.starts_with(MIC_SOURCE)
         {
-            to_unlink.push((src.to_owned(), input.to_owned()));
+            out.foreign.push((src.to_owned(), input.to_owned()));
         }
     }
-    if inputs.is_empty() {
+    out
+}
+
+/// Reconnects a running application's mic input to the virtual mic. The new links are made
+/// before the old ones are removed, so a failure never leaves the app without a microphone.
+/// Returns the number of input ports now fed by the virtual mic.
+pub fn relink_app(node_name: &str) -> Result<usize> {
+    ensure_mix()?;
+    let app = parse_links(&run(Command::new("pw-link").arg("-l"))?, node_name);
+    if app.inputs.is_empty() {
         bail!("no running audio input named {node_name:?}; is the app recording right now?");
     }
-    for (src, dst) in &to_unlink {
-        run(Command::new("pw-link").args(["-d", src, dst]))?;
-    }
-    for input in &inputs {
+    let mut linked = 0;
+    for input in &app.inputs {
         // Stereo inputs get matching channels; mono inputs take the left channel.
-        let src = if input.ends_with("_FR") {
-            format!("{MIC_SOURCE}:capture_FR")
+        let ch = if input.ends_with("_FR") { "FR" } else { "FL" };
+        let out = Command::new("pw-link")
+            .args([&format!("{MIC_SOURCE}:capture_{ch}"), input])
+            .output()
+            .context("cannot run pw-link")?;
+        let err = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() || err.contains("File exists") {
+            linked += 1;
         } else {
-            mic_port.clone()
-        };
-        // Linking an existing link fails harmlessly ("File exists").
-        if run(Command::new("pw-link").args([&src, input])).is_ok() {
-            rewired += 1;
+            warn!("cannot link {MIC_SOURCE} to {input}: {}", err.trim());
         }
     }
-    Ok(rewired)
+    if linked < app.inputs.len() {
+        bail!("{node_name} could not be connected to the virtual mic; left unchanged");
+    }
+    for (src, dst) in &app.foreign {
+        run(Command::new("pw-link").args(["-d", src, dst]))?;
+    }
+    Ok(linked)
 }
 
 #[cfg(test)]
@@ -269,5 +337,30 @@ mod tests {
             "{p}"
         );
         assert!(p.contains("node.dont-reconnect = true"), "{p}");
+    }
+
+    #[test]
+    fn parses_app_links() {
+        let links = "VRChat.exe:input_MONO
+  |<- wivrn.source:capture_MONO
+  |<- wayvr_soundboard_mic:capture_FL
+other:input_FL
+  |<- x:y
+VRChat.exe:output_FL
+  |-> sink:playback_FL
+";
+        let app = parse_links(links, "VRChat.exe");
+        assert_eq!(app.inputs, ["VRChat.exe:input_MONO"]);
+        assert_eq!(
+            app.foreign,
+            [(
+                "wivrn.source:capture_MONO".to_owned(),
+                "VRChat.exe:input_MONO".to_owned()
+            )]
+        );
+        assert!(
+            parse_links(links, "VRChat").inputs.is_empty(),
+            "prefix must not match"
+        );
     }
 }

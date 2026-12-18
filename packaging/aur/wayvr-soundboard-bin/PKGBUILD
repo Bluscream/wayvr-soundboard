@@ -9,7 +9,7 @@ url="https://github.com/Bluscream/wayvr-soundboard"
 license=('MIT')
 depends=('pipewire' 'wireplumber')
 optdepends=('wayvr: the VR overlay that shows the panel')
-provides=("$_name")
+provides=("$_name=$pkgver")
 conflicts=("$_name")
 source=("LICENSE-$pkgver::https://raw.githubusercontent.com/Bluscream/wayvr-soundboard/v$pkgver/LICENSE")
 source_x86_64=("$_name-$pkgver-x86_64::$url/releases/download/v$pkgver/$_name-x86_64-linux")

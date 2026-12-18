@@ -8,10 +8,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use log::info;
-use wayvr_soundboard_core::{Config, PanelSpec, Volume, panel_registration, render, scan};
+use log::{info, warn};
+use wayvr_soundboard_core::{Config, PanelSpec, Volume, list, panel_registration, render, scan};
 
-use crate::paths::{PANEL, Paths, write_file};
+use crate::paths::{PANEL, Paths, write_file, write_owned};
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
@@ -41,8 +41,13 @@ enum Cmd {
     Scan,
     /// Play a sound by panel id or file path (to your speakers and the virtual mic).
     Play {
+        /// A panel button id, or a path to an audio file (use `./123` for a file named `123`).
         #[arg(value_name = "ID|FILE")]
         target: String,
+        /// Panel generation the id belongs to; set by the panel's buttons so that an outdated
+        /// panel cannot play the wrong sound.
+        #[arg(long = "gen", value_name = "N", hide = true)]
+        generation: Option<u64>,
     },
     /// Stop every soundboard sound.
     Stop,
@@ -52,7 +57,7 @@ enum Cmd {
         #[arg(default_value = "get")]
         change: String,
     },
-    /// Make an app record from "VR Soundboard Mic" (e.g. `VRChat.exe`), now and after restarts.
+    /// Make an app record from "VR Soundboard Mic" (e.g. `VRChat.exe`), now and from the next login.
     Route {
         /// The app's PipeWire node name, as listed by `wpctl status` under Streams.
         app: String,
@@ -82,8 +87,9 @@ fn main() -> Result<()> {
         }
         Cmd::Uninstall { purge } => install::uninstall(&paths, purge)?,
         Cmd::Scan => do_scan(&paths, &Config::load(&paths.config_file())?)?,
-        Cmd::Play { target } => {
-            pw::play(&resolve_target(&paths, &target)?, current_volume(&paths)?)?;
+        Cmd::Play { target, generation } => {
+            let file = resolve_target(&paths, &target, generation)?;
+            pw::play(&file, current_volume(&paths)?)?;
         }
         Cmd::Stop => info!("stopped {} player(s)", pw::stop_all()),
         Cmd::Vol { change } => volume(&paths, &change)?,
@@ -111,6 +117,13 @@ fn stable_exe() -> Result<PathBuf> {
         .unwrap_or_default()
         .into_iter()
         .find(|cand| std::fs::canonicalize(cand).is_ok_and(|c| c == real));
+    if on_path.is_none() && real.starts_with("/nix/store") {
+        warn!(
+            "running from {} without a PATH entry: the panel would break when the Nix store is \
+             garbage-collected. Install it with `nix profile install` instead of `nix run`.",
+            real.display()
+        );
+    }
     Ok(on_path.unwrap_or(real))
 }
 
@@ -122,14 +135,13 @@ fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
     let exe = stable_exe()?;
     let spec = PanelSpec::new(PANEL, &exe, current_volume(paths)?, cfg.label_max_chars)?
         .with_page_size(cfg.page_size);
-    let mut list = String::new();
-    for s in lib.sounds() {
-        list.push_str(&s.path.to_string_lossy());
-        list.push('\n');
-    }
-    write_file(&paths.sound_list(), &list)?;
-    write_file(&paths.panel_xml(), &render(&lib, &spec))?;
-    write_file(
+    let (list_text, generation) = list::render(&lib);
+    let spec = spec.with_generation(generation);
+    // Buttons of a panel WayVR has not reloaded yet carry the old generation; `play` refuses
+    // them against the new list instead of playing a different sound.
+    write_owned(&paths.panel_xml(), &render(&lib, &spec))?;
+    write_file(&paths.sound_list(), &list_text)?;
+    write_owned(
         &paths.panel_registration(),
         &panel_registration(PANEL, &cfg.extra_panels),
     )?;
@@ -142,16 +154,13 @@ fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn resolve_target(paths: &Paths, target: &str) -> Result<PathBuf> {
+fn resolve_target(paths: &Paths, target: &str, generation: Option<u64>) -> Result<PathBuf> {
     let Ok(id) = target.parse::<usize>() else {
         return Ok(PathBuf::from(target));
     };
-    let list = std::fs::read_to_string(paths.sound_list())
+    let text = std::fs::read_to_string(paths.sound_list())
         .context("no sound list yet; run `wayvr-soundboard scan`")?;
-    id.checked_sub(1)
-        .and_then(|i| list.lines().nth(i))
-        .map(PathBuf::from)
-        .with_context(|| format!("no sound with id {id}; rescan the folders"))
+    Ok(list::lookup(&text, id, generation)?)
 }
 
 fn current_volume(paths: &Paths) -> Result<Volume> {

@@ -5,6 +5,7 @@
 
   outputs = { self, nixpkgs }:
     let
+      cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
@@ -12,7 +13,7 @@
       packages = forAll (pkgs: rec {
         wayvr-soundboard = pkgs.rustPlatform.buildRustPackage {
           pname = "wayvr-soundboard";
-          version = "0.1.0";
+          version = cargoToml.workspace.package.version;
           src = self;
           cargoLock.lockFile = ./Cargo.lock;
           # pw-play, pw-link, pw-dump, wpctl and pipewire are taken from the system PATH

@@ -28,6 +28,7 @@ pub struct PanelSpec {
     volume: Volume,
     label_max_chars: usize,
     page_size: usize,
+    generation: u64,
 }
 
 /// Buttons per page unless [`PanelSpec::with_page_size`] says otherwise: 6 rows of 5 at the
@@ -35,6 +36,13 @@ pub struct PanelSpec {
 pub const DEFAULT_PAGE_SIZE: usize = 30;
 
 impl PanelSpec {
+    /// The `sounds.list` generation the buttons are built against (see [`crate::list`]).
+    #[must_use]
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = generation;
+        self
+    }
+
     /// Maximum sound buttons per page; larger tabs get Prev/Next buttons.
     #[must_use]
     pub fn with_page_size(mut self, page_size: usize) -> Self {
@@ -65,6 +73,7 @@ impl PanelSpec {
             volume,
             label_max_chars,
             page_size: DEFAULT_PAGE_SIZE,
+            generation: 0,
         })
     }
 
@@ -161,7 +170,7 @@ pub fn render(lib: &Library, spec: &PanelSpec) -> String {
                 &mut out,
                 &Button {
                     text: &label(&sound.title, spec.label_max_chars),
-                    action: &spec.cmd(&format!("play {id}")),
+                    action: &spec.cmd(&format!("play {id} --gen {}", spec.generation)),
                     tooltip: &tooltip,
                     min_width: 220,
                     min_height: 56,
@@ -235,13 +244,14 @@ fn header(out: &mut String, spec: &PanelSpec) {
         out,
         &vol_button("Vol +", &up, "Volume up (you and the mic)"),
     );
-    button(
+    // Rescan on press, reload on release, so the panel and sounds.list stay in step. A press
+    // shorter than the scan reloads the old panel; its buttons then refuse to play (stale
+    // generation) until Reload is pressed, instead of playing the wrong sound.
+    let _ = write!(
         out,
-        &wide_button(
-            "Rescan folder",
-            &scan,
-            "Rescan the sound folders, then press Reload",
-        ),
+        "            <Button macro=\"button_style\" min_width=\"120\" min_height=\"44\" _press=\"{}\" _release=\"{}\" tooltip_str=\"Rescan the sound folders and reload the panel\" tooltip_side=\"bottom\">\n              <label text=\"Rescan folder\" />\n            </Button>\n",
+        escape(&scan),
+        escape(&reload),
     );
     button(
         out,
@@ -379,8 +389,8 @@ mod tests {
         assert!(!xml.contains(r#"<div id="page_4""#));
         assert!(xml.contains("Page 1 / 3") && xml.contains("Page 3 / 3"));
         // Ids continue across pages: page 2 starts at 31.
-        assert!(xml.contains("play 31\""));
-        assert!(xml.contains("play 65\""));
+        assert!(xml.contains("play 31 --gen"));
+        assert!(xml.contains("play 65 --gen"));
         // Next on page 0 goes to page 1; Prev on page 2 goes back to page 1.
         assert!(xml.contains(
             r#"_press="::ElementSetDisplay page_1 flex" _release="::ElementSetDisplay page_0 none""#
@@ -426,11 +436,19 @@ mod tests {
         let xml = render(&lib(), &spec()?);
         for id in 1..=3 {
             assert!(
-                xml.contains(&format!("wayvr-soundboard play {id}\"")),
+                xml.contains(&format!("wayvr-soundboard play {id} --gen 0\"")),
                 "missing id {id}"
             );
         }
-        assert!(!xml.contains("play 0\""));
+        assert!(!xml.contains("play 0 "));
+        Ok(())
+    }
+
+    #[test]
+    fn buttons_carry_generation_and_rescan_reloads() -> Result<(), Error> {
+        let xml = render(&lib(), &spec()?.with_generation(77));
+        assert!(xml.contains("play 1 --gen 77\""));
+        assert!(xml.contains(r#"wayvr-soundboard scan" _release="::CustomOverlayReload sounds""#));
         Ok(())
     }
 
