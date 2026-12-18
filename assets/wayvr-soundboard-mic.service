@@ -1,0 +1,12 @@
+[Unit]
+Description=WayVR soundboard virtual mic (PipeWire loopbacks)
+After=pipewire.service wireplumber.service
+BindsTo=pipewire.service
+
+[Service]
+ExecStart=/usr/bin/pipewire -c %h/.config/pipewire/wayvr-soundboard.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=pipewire.service

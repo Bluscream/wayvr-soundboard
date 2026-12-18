@@ -1,0 +1,21 @@
+[package]
+name = "wayvr-soundboard-core"
+description = "Library scanning, panel generation and volume logic for wayvr-soundboard (no I/O to PipeWire or WayVR)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+quick-xml = "0.38"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "0.9"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

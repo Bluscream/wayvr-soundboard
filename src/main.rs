@@ -1,0 +1,172 @@
+//! `wayvr-soundboard`: a soundboard panel for WayVR that plays into a PipeWire virtual mic.
+
+mod install;
+mod paths;
+mod pw;
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use log::info;
+use wayvr_soundboard_core::{Config, PanelSpec, Volume, panel_registration, render, scan};
+
+use crate::paths::{PANEL, Paths, write_file};
+
+#[derive(Parser)]
+#[command(version, about, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Set up the virtual mic, the config and the WayVR panel. Safe to re-run (upgrades too).
+    Install {
+        /// Folder to scan for sounds (repeatable). Subfolders become tabs.
+        #[arg(long = "sounds", value_name = "FOLDER")]
+        sound_dirs: Vec<PathBuf>,
+        /// Other WayVR custom panel to keep registered, e.g. your own `actions` (repeatable).
+        #[arg(long = "extra-panel", value_name = "NAME")]
+        extra_panels: Vec<String>,
+    },
+    /// Remove the virtual mic, the panel and all app routes.
+    Uninstall {
+        /// Also delete ~/.config/wayvr-soundboard (folders, volume).
+        #[arg(long)]
+        purge: bool,
+    },
+    /// Rescan the sound folders and rewrite the WayVR panel.
+    Scan,
+    /// Play a sound by panel id or file path (to your speakers and the virtual mic).
+    Play {
+        #[arg(value_name = "ID|FILE")]
+        target: String,
+    },
+    /// Stop every soundboard sound.
+    Stop,
+    /// Show or change the shared volume of speakers and mic.
+    Vol {
+        /// `up`, `down`, `get` or a percentage.
+        #[arg(default_value = "get")]
+        change: String,
+    },
+    /// Make an app record from "VR Soundboard Mic" (e.g. `VRChat.exe`), now and after restarts.
+    Route {
+        /// The app's PipeWire node name, as listed by `wpctl status` under Streams.
+        app: String,
+    },
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format_timestamp(None)
+        .init();
+    let cli = Cli::parse();
+    let paths = Paths::from_env()?;
+    match cli.command {
+        Cmd::Install {
+            sound_dirs,
+            extra_panels,
+        } => {
+            let cfg = install::install(
+                &paths,
+                install::InstallOptions {
+                    sound_dirs,
+                    extra_panels,
+                },
+            )?;
+            do_scan(&paths, &cfg)?;
+            print_next_steps();
+        }
+        Cmd::Uninstall { purge } => install::uninstall(&paths, purge)?,
+        Cmd::Scan => do_scan(&paths, &Config::load(&paths.config_file())?)?,
+        Cmd::Play { target } => {
+            pw::play(&resolve_target(&paths, &target)?, current_volume(&paths)?)?;
+        }
+        Cmd::Stop => info!("stopped {} player(s)", pw::stop_all()),
+        Cmd::Vol { change } => volume(&paths, &change)?,
+        Cmd::Route { app } => install::route(&paths, &app)?,
+    }
+    Ok(())
+}
+
+fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
+    if cfg.sound_dirs.is_empty() {
+        bail!("no sound folder configured; run `wayvr-soundboard install --sounds <FOLDER>`");
+    }
+    let lib = scan(&cfg.sound_dirs, &cfg.split_dirs)?;
+    let exe = std::env::current_exe().context("cannot determine this program's path")?;
+    let spec = PanelSpec::new(PANEL, &exe, current_volume(paths)?, cfg.label_max_chars)?
+        .with_page_size(cfg.page_size);
+    let mut list = String::new();
+    for s in lib.sounds() {
+        list.push_str(&s.path.to_string_lossy());
+        list.push('\n');
+    }
+    write_file(&paths.sound_list(), &list)?;
+    write_file(&paths.panel_xml(), &render(&lib, &spec))?;
+    write_file(
+        &paths.panel_registration(),
+        &panel_registration(PANEL, &cfg.extra_panels),
+    )?;
+    info!(
+        "{} sounds in {} tabs -> {} (press Reload in the panel; restart WayVR the first time)",
+        lib.len(),
+        lib.tabs.len(),
+        paths.panel_xml().display()
+    );
+    Ok(())
+}
+
+fn resolve_target(paths: &Paths, target: &str) -> Result<PathBuf> {
+    let Ok(id) = target.parse::<usize>() else {
+        return Ok(PathBuf::from(target));
+    };
+    let list = std::fs::read_to_string(paths.sound_list())
+        .context("no sound list yet; run `wayvr-soundboard scan`")?;
+    id.checked_sub(1)
+        .and_then(|i| list.lines().nth(i))
+        .map(PathBuf::from)
+        .with_context(|| format!("no sound with id {id}; rescan the folders"))
+}
+
+fn current_volume(paths: &Paths) -> Result<Volume> {
+    let max = Config::load(&paths.config_file())?.volume_max;
+    Ok(std::fs::read_to_string(paths.volume_file())
+        .map_or(Volume::DEFAULT, |s| Volume::parse_state(&s, max)))
+}
+
+fn volume(paths: &Paths, change: &str) -> Result<()> {
+    let cfg = Config::load(&paths.config_file())?;
+    let now = current_volume(paths)?;
+    let new = match change {
+        "get" => {
+            println!("{}", now.percent());
+            return Ok(());
+        }
+        "up" => now.up(cfg.volume_step, cfg.volume_max),
+        "down" => now.down(cfg.volume_step),
+        n => Volume::new(
+            n.parse()
+                .with_context(|| format!("{n:?} is not up, down, get or a number"))?,
+            cfg.volume_max,
+        ),
+    };
+    write_file(&paths.volume_file(), &format!("{}\n", new.percent()))?;
+    pw::apply_volume_live(new)?;
+    println!("{}", new.percent());
+    Ok(())
+}
+
+fn print_next_steps() {
+    println!(
+        "\nNext steps:\n\
+         1. Restart WayVR once so it loads the \"{PANEL}\" panel.\n\
+         2. Open it with a watch button: <Button macro=\"button_style\" _press=\"::OverlayToggle {PANEL}\">…</Button>\n\
+         3. Pick \"VR Soundboard Mic\" as the microphone in your apps, or run\n   \
+            `wayvr-soundboard route VRChat.exe` to switch an app automatically.\n\
+         Never make \"VR Soundboard Mic\" your system default mic: it mixes in the default mic and would feed back."
+    );
+}

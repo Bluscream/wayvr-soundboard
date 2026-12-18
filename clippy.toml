@@ -1,0 +1,3 @@
+too-many-lines-threshold = 200
+# Product names, not code identifiers.
+doc-valid-idents = ["WayVR", "PipeWire", "WirePlumber", ".."]
