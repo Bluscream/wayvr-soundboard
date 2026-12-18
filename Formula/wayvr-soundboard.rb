@@ -4,6 +4,8 @@
 class WayvrSoundboard < Formula
   desc "Soundboard panel for WayVR that plays into a PipeWire virtual microphone"
   homepage "https://github.com/Bluscream/wayvr-soundboard"
+  # The asset names carry no version, so Homebrew cannot infer it from the URL.
+  version "0.2.0"
   license "MIT"
 
   on_linux do
@@ -26,7 +28,7 @@ class WayvrSoundboard < Formula
   def caveats
     <<~EOS
       Finish the setup (virtual mic, config, WayVR panel) with:
-        wayvr-soundboard install --sounds ~/Music/Soundboard
+        wayvr-soundboard install
     EOS
   end
 
