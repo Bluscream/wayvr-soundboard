@@ -64,6 +64,18 @@ impl Paths {
             .join(format!("{PANEL}.xml"))
     }
 
+    /// The settings panel (gear button) next to the main panel.
+    pub fn settings_xml(&self) -> PathBuf {
+        self.wayvr_dir
+            .join("theme/gui")
+            .join(format!("{PANEL}-settings.xml"))
+    }
+
+    /// The title-bar icons, rewritten on every scan.
+    pub fn icon_dir(&self) -> PathBuf {
+        self.config_dir.join("icons")
+    }
+
     pub fn panel_registration(&self) -> PathBuf {
         self.wayvr_dir.join("conf.d/wayvr-soundboard.yaml")
     }

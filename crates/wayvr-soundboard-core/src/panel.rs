@@ -15,6 +15,7 @@ use quick_xml::escape::escape;
 
 use crate::Error;
 use crate::config::{Channel, Volumes};
+use crate::icons::Icon;
 use crate::library::{Library, Sound, label};
 
 /// What the panel needs besides the library.
@@ -26,6 +27,7 @@ pub struct PanelSpec {
     label_max_chars: usize,
     page_size: Option<usize>,
     generation: u64,
+    icon_dir: PathBuf,
 }
 
 impl PanelSpec {
@@ -34,6 +36,19 @@ impl PanelSpec {
     pub fn with_generation(mut self, generation: u64) -> Self {
         self.generation = generation;
         self
+    }
+
+    /// Folder holding the [`Icon`] SVG files (written by the caller on each scan).
+    #[must_use]
+    pub fn with_icon_dir(mut self, dir: &Path) -> Self {
+        self.icon_dir = dir.to_path_buf();
+        self
+    }
+
+    /// WayVR name of the settings panel that belongs to this panel.
+    #[must_use]
+    pub fn settings_panel(&self) -> String {
+        format!("{}-settings", self.panel_name)
     }
 
     /// Maximum sound buttons per page; larger tabs get Prev/Next buttons.
@@ -67,11 +82,23 @@ impl PanelSpec {
             label_max_chars,
             page_size: None,
             generation: 0,
+            icon_dir: PathBuf::new(),
         })
     }
 
-    fn cmd(&self, args: &str) -> String {
+    pub(crate) fn cmd(&self, args: &str) -> String {
         format!("::ShellExec {} {args}", self.exe.display())
+    }
+
+    pub(crate) fn reload_action(&self) -> String {
+        format!("::CustomOverlayReload {}", self.panel_name)
+    }
+
+    fn icon_path(&self, icon: Icon) -> String {
+        self.icon_dir
+            .join(icon.file_name())
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -199,47 +226,63 @@ fn button(out: &mut String, b: &Button) {
     );
 }
 
+/// A square title-bar button showing an icon, with a text tooltip.
+pub(crate) struct IconButton<'a> {
+    pub icon: Icon,
+    pub press: &'a str,
+    pub release: Option<&'a str>,
+    pub tooltip: &'a str,
+    pub danger: bool,
+}
+
+pub(crate) fn icon_button(out: &mut String, spec: &PanelSpec, b: &IconButton) {
+    let color = if b.danger { r#" color="danger""# } else { "" };
+    let release = b
+        .release
+        .map_or_else(String::new, |r| format!(" _release=\"{}\"", escape(r)));
+    let _ = write!(
+        out,
+        "            <Button macro=\"button_style\"{color} min_width=\"44\" min_height=\"44\" _press=\"{}\"{release} tooltip_str=\"{}\" tooltip_side=\"bottom\">\n              <sprite width=\"28\" height=\"28\" src_ext=\"{}\" />\n            </Button>\n",
+        escape(b.press),
+        escape(b.tooltip),
+        escape(spec.icon_path(b.icon)),
+    );
+}
+
+/// Title bar: `Soundboard | Volume: [-] Send N% [+] [-] Listen N% [+] | rescan reload stop
+/// settings close`, every button an icon with a text tooltip.
 fn header(out: &mut String, spec: &PanelSpec) {
     out.push_str(
         r#"        <div flex_direction="row" gap="8" justify_content="space_between" align_items="center">
           <label text="Soundboard" weight="bold" size="24" />
           <div flex_direction="row" gap="8" align_items="center">
+            <label text="Volume:" weight="bold" />
 "#,
     );
-    let scan = spec.cmd("scan");
-    let reload = format!("::CustomOverlayReload {}", spec.panel_name);
-    let wide_button = |text, action, tooltip| Button {
-        text,
-        action,
-        tooltip,
-        min_width: 120,
-        min_height: 44,
-        bold: false,
-    };
-    // Volume:  [-] Send 100% [+]  [-] Listen 100% [+]
-    out.push_str("            <label text=\"Volume:\" weight=\"bold\" />\n");
     for ch in Channel::ALL {
-        let (down, up) = (
-            spec.cmd(&format!("vol {} down", ch.name())),
-            spec.cmd(&format!("vol {} up", ch.name())),
-        );
         let what = match ch {
             Channel::Send => "what others hear",
             Channel::Listen => "what you hear",
         };
+        let (down, up) = (
+            spec.cmd(&format!("vol {} down", ch.name())),
+            spec.cmd(&format!("vol {} up", ch.name())),
+        );
         let (tip_down, tip_up) = (
             format!("{} down ({what})", ch.title()),
             format!("{} up ({what})", ch.title()),
         );
-        let small = |text, action, tooltip| Button {
-            text,
-            action,
-            tooltip,
-            min_width: 44,
-            min_height: 44,
-            bold: true,
-        };
-        button(out, &small("-", &down, &tip_down));
+        icon_button(
+            out,
+            spec,
+            &IconButton {
+                icon: Icon::Minus,
+                press: &down,
+                release: None,
+                tooltip: &tip_down,
+                danger: false,
+            },
+        );
         let _ = writeln!(
             out,
             r#"            <label id="{}" text="{} {}%" weight="bold" min_width="110" />"#,
@@ -247,35 +290,66 @@ fn header(out: &mut String, spec: &PanelSpec) {
             ch.title(),
             spec.volumes.get(ch).percent()
         );
-        button(out, &small("+", &up, &tip_up));
+        icon_button(
+            out,
+            spec,
+            &IconButton {
+                icon: Icon::Plus,
+                press: &up,
+                release: None,
+                tooltip: &tip_up,
+                danger: false,
+            },
+        );
     }
+    out.push_str("            <rectangle width=\"2\" height=\"36\" color=\"outline\" />\n");
+    let (scan, reload, stop) = (spec.cmd("scan"), spec.reload_action(), spec.cmd("stop"));
+    let settings = format!("::OverlayToggle {}", spec.settings_panel());
+    let close = format!("::OverlayToggle {}", spec.panel_name);
     // Rescan on press, reload on release, so the panel and sounds.list stay in step. A press
     // shorter than the scan reloads the old panel; its buttons then refuse to play (stale
     // generation) until Reload is pressed, instead of playing the wrong sound.
-    let _ = write!(
-        out,
-        "            <Button macro=\"button_style\" min_width=\"120\" min_height=\"44\" _press=\"{}\" _release=\"{}\" tooltip_str=\"Rescan the sound folders and reload the panel\" tooltip_side=\"bottom\">\n              <label text=\"Rescan folder\" />\n            </Button>\n",
-        escape(&scan),
-        escape(&reload),
-    );
-    button(
-        out,
-        &wide_button("Reload", &reload, "Reload this panel from disk"),
-    );
-    let _ = write!(
-        out,
-        r#"            <Button macro="button_style" color="danger" min_width="120" min_height="44" _press="{}" tooltip_str="Stop all sounds" tooltip_side="bottom">
-              <label text="Stop" weight="bold" />
-            </Button>
-            <Button macro="button_style" color="danger" _press="::OverlayToggle {}" tooltip_str="Close" tooltip_side="bottom">
-              <sprite width="32" height="32" src="edit/close.svg" />
-            </Button>
-          </div>
-        </div>
-"#,
-        escape(spec.cmd("stop")),
-        spec.panel_name,
-    );
+    let buttons = [
+        IconButton {
+            icon: Icon::Rescan,
+            press: &scan,
+            release: Some(&reload),
+            tooltip: "Rescan the sound folders",
+            danger: false,
+        },
+        IconButton {
+            icon: Icon::Reload,
+            press: &reload,
+            release: None,
+            tooltip: "Reload this panel",
+            danger: false,
+        },
+        IconButton {
+            icon: Icon::Stop,
+            press: &stop,
+            release: None,
+            tooltip: "Stop all sounds",
+            danger: true,
+        },
+        IconButton {
+            icon: Icon::Settings,
+            press: &settings,
+            release: None,
+            tooltip: "Settings",
+            danger: false,
+        },
+        IconButton {
+            icon: Icon::Close,
+            press: &close,
+            release: None,
+            tooltip: "Close",
+            danger: true,
+        },
+    ];
+    for b in &buttons {
+        icon_button(out, spec, b);
+    }
+    out.push_str("          </div>\n        </div>\n");
 }
 
 /// A button that switches from page `from` to page `to` (show on press, hide on release).
@@ -486,6 +560,14 @@ mod tests {
         let xml = render(&lib(), &spec()?.with_generation(77));
         assert!(xml.contains("play 1 --gen 77\""));
         assert!(xml.contains(r#"wayvr-soundboard scan" _release="::CustomOverlayReload sounds""#));
+        assert!(
+            xml.contains("::OverlayToggle sounds-settings"),
+            "gear opens the settings panel"
+        );
+        assert!(
+            !xml.contains("<label text=\"Rescan folder\""),
+            "title bar uses icons"
+        );
         Ok(())
     }
 

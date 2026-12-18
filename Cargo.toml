@@ -34,6 +34,7 @@ workspace = true
 wayvr-soundboard-core = { path = "crates/wayvr-soundboard-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+dialoguer = { version = "0.12", default-features = false }
 dirs = "6"
 env_logger = "0.11"
 log = "0.4"

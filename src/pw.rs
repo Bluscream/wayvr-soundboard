@@ -287,12 +287,19 @@ pub fn apply_volume_live(ch: Channel, volume: Volume) -> Result<()> {
     Ok(())
 }
 
-/// Updates the volume label in the WayVR panel. Optional: without `wayvrctl` or a running
-/// WayVR the buttons still work, only the number is not refreshed until the next scan.
 fn update_label(ch: Channel, volume: Volume) {
-    let text = format!("{} {}%", ch.title(), volume.percent());
+    set_panel_text(
+        PANEL,
+        ch.label_id(),
+        &format!("{} {}%", ch.title(), volume.percent()),
+    );
+}
+
+/// Changes a label in a running WayVR panel. Optional: without `wayvrctl` or a running WayVR
+/// everything still works, only the text is not refreshed until the next scan.
+pub fn set_panel_text(panel: &str, element: &str, text: &str) {
     match Command::new("wayvrctl")
-        .args(["panel-modify", PANEL, ch.label_id(), "set-text", &text])
+        .args(["panel-modify", panel, element, "set-text", text])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -301,6 +308,27 @@ fn update_label(ch: Channel, volume: Volume) {
         Ok(s) => debug!("wayvrctl exited with {s}"),
         Err(e) => debug!("wayvrctl not available: {e}"),
     }
+}
+
+/// Names of the apps recording audio right now (for the setup wizard), without our own nodes.
+pub fn recording_apps() -> Result<Vec<String>> {
+    let dump: serde_json::Value = serde_json::from_str(&run(&mut Command::new("pw-dump"))?)
+        .context("pw-dump returned invalid JSON")?;
+    let mut apps: Vec<String> = dump
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["info"]["props"]["media.class"] == "Stream/Input/Audio")
+        .filter_map(|o| {
+            o["info"]["props"]["application.name"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .filter(|a| !a.starts_with("wayvr_soundboard") && !a.is_empty())
+        .collect();
+    apps.sort_unstable();
+    apps.dedup();
+    Ok(apps)
 }
 
 /// Running recording streams (`Stream/Input/Audio`) whose `application.name` or `node.name`

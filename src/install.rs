@@ -124,6 +124,7 @@ pub fn uninstall(paths: &Paths, purge: bool) -> Result<()> {
         paths.unit_file.clone(),
         paths.pipewire_conf.clone(),
         paths.panel_xml(),
+        paths.settings_xml(),
         paths.panel_registration(),
     ];
     files.extend(route_rules(paths));

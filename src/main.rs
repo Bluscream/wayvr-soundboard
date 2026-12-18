@@ -3,6 +3,7 @@
 mod install;
 mod paths;
 mod pw;
+mod wizard;
 
 use std::path::PathBuf;
 
@@ -10,7 +11,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use log::{info, warn};
 use wayvr_soundboard_core::{
-    Channel, Config, PanelSpec, Volume, Volumes, list, panel_registration, render, scan,
+    Channel, Config, Icon, PanelSpec, Setting, Volume, Volumes, list, panel_registration, render,
+    render_settings, scan,
 };
 
 use crate::paths::{PANEL, Paths, write_file, write_owned};
@@ -24,7 +26,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Set up the virtual mic, the config and the WayVR panel. Safe to re-run (upgrades too).
+    /// Set up the virtual mic, the config and the WayVR panels. Asks for anything not given as
+    /// an option (unless --yes or not run in a terminal). Safe to re-run; also upgrades.
     Install {
         /// Folder to scan for sounds (repeatable). Subfolders become tabs.
         #[arg(long = "sounds", value_name = "FOLDER")]
@@ -32,6 +35,24 @@ enum Cmd {
         /// Other WayVR custom panel to keep registered, e.g. your own `actions` (repeatable).
         #[arg(long = "extra-panel", value_name = "NAME")]
         extra_panels: Vec<String>,
+        /// Do not register any of your other WayVR panels.
+        #[arg(long, conflicts_with = "extra_panels")]
+        no_extra_panels: bool,
+        /// Split big tabs into pages of this many buttons.
+        #[arg(long, value_name = "N", conflicts_with = "no_paging")]
+        page_size: Option<usize>,
+        /// Show every tab on one page (the default).
+        #[arg(long)]
+        no_paging: bool,
+        /// Make this app record from the soundboard mic (repeatable), e.g. `VRChat.exe`.
+        #[arg(long = "route", value_name = "APP", conflicts_with = "no_route")]
+        routes: Vec<String>,
+        /// Do not route any app.
+        #[arg(long)]
+        no_route: bool,
+        /// Do not ask anything; use the options given and defaults for the rest.
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
     /// Remove the virtual mic, the panel and all app routes.
     Uninstall {
@@ -61,6 +82,14 @@ enum Cmd {
         #[arg(default_value = "get")]
         change: String,
     },
+    /// Change a setting (as the settings panel does), e.g. `set page_size 30`, `set page_size off`.
+    Set {
+        /// `page_size`, `volume_step`, `volume_max` or `label_max_chars`.
+        key: String,
+        value: String,
+    },
+    /// Open `config` (config.toml) or `sounds` (the first sound folder) on the desktop.
+    Open { what: String },
     /// Make an app record from "VR Soundboard Mic" (e.g. `VRChat.exe`), now and from the next login.
     Route {
         /// The app's PipeWire node name, as listed by `wpctl status` under Streams.
@@ -87,15 +116,40 @@ fn main() -> Result<()> {
         Cmd::Install {
             sound_dirs,
             extra_panels,
+            no_extra_panels,
+            page_size,
+            no_paging,
+            routes,
+            no_route,
+            yes,
         } => {
-            let cfg = install::install(
+            let answers = wizard::resolve(
                 &paths,
-                install::InstallOptions {
+                &wizard::Flags {
                     sound_dirs,
                     extra_panels,
+                    no_extra_panels,
+                    page_size,
+                    no_paging,
+                    routes,
+                    no_route,
+                    yes,
                 },
             )?;
+            let mut cfg = install::install(
+                &paths,
+                install::InstallOptions {
+                    sound_dirs: answers.sound_dirs,
+                    extra_panels: answers.extra_panels,
+                },
+            )?;
+            if answers.paging.apply(&mut cfg) {
+                write_file(&paths.config_file(), &cfg.to_toml()?)?;
+            }
             do_scan(&paths, &cfg)?;
+            for app in &answers.routes {
+                install::route(&paths, app)?;
+            }
             print_next_steps();
         }
         Cmd::Uninstall { purge } => install::uninstall(&paths, purge)?,
@@ -107,6 +161,8 @@ fn main() -> Result<()> {
         Cmd::Stop => info!("stopped {} sound(s)", pw::stop_all()),
         Cmd::Vol { channel, change } => volume(&paths, channel.as_deref(), &change)?,
         Cmd::Route { app } => install::route(&paths, &app)?,
+        Cmd::Set { key, value } => set(&paths, &key, &value)?,
+        Cmd::Open { what } => open(&paths, &what)?,
     }
     Ok(())
 }
@@ -146,17 +202,27 @@ fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
     }
     let lib = scan(&cfg.sound_dirs, &cfg.split_dirs)?;
     let exe = stable_exe()?;
+    let icon_dir = paths.icon_dir();
+    for icon in Icon::ALL {
+        write_file(&icon_dir.join(icon.file_name()), &icon.svg())?;
+    }
     let spec = PanelSpec::new(PANEL, &exe, current_volumes(paths)?, cfg.label_max_chars)?
-        .with_page_size(cfg.page_size);
+        .with_page_size(cfg.page_size)
+        .with_icon_dir(&icon_dir);
     let (list_text, generation) = list::render(&lib);
     let spec = spec.with_generation(generation);
     // Buttons of a panel WayVR has not reloaded yet carry the old generation; `play` refuses
     // them against the new list instead of playing a different sound.
     write_owned(&paths.panel_xml(), &render(&lib, &spec))?;
     write_file(&paths.sound_list(), &list_text)?;
+    let settings = spec.settings_panel();
+    write_owned(
+        &paths.settings_xml(),
+        &render_settings(cfg, &spec, &settings),
+    )?;
     write_owned(
         &paths.panel_registration(),
-        &panel_registration(PANEL, &cfg.extra_panels),
+        &panel_registration(&[PANEL, &settings], &cfg.extra_panels),
     )?;
     info!(
         "{} sounds in {} tabs -> {} (press Reload in the panel; restart WayVR the first time)",
@@ -164,6 +230,41 @@ fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
         lib.tabs.len(),
         paths.panel_xml().display()
     );
+    Ok(())
+}
+
+fn set(paths: &Paths, key: &str, value: &str) -> Result<()> {
+    let setting = Setting::parse(key).with_context(|| {
+        let keys: Vec<&str> = Setting::ALL.iter().map(|s| s.key()).collect();
+        format!("unknown setting {key:?}; one of {}", keys.join(", "))
+    })?;
+    let mut cfg = Config::load(&paths.config_file())?;
+    setting.apply(&mut cfg, value)?;
+    write_file(&paths.config_file(), &cfg.to_toml()?)?;
+    do_scan(paths, &cfg)?;
+    let shown = setting.display(&cfg);
+    pw::set_panel_text(&format!("{PANEL}-settings"), &setting.label_id(), &shown);
+    println!("{} = {shown}", setting.key());
+    Ok(())
+}
+
+fn open(paths: &Paths, what: &str) -> Result<()> {
+    let target = match what {
+        "config" => paths.config_file(),
+        "sounds" => Config::load(&paths.config_file())?
+            .sound_dirs
+            .into_iter()
+            .next()
+            .context("no sound folder configured")?,
+        other => bail!("cannot open {other:?}; use `config` or `sounds`"),
+    };
+    let status = std::process::Command::new("xdg-open")
+        .arg(&target)
+        .status()
+        .context("cannot run xdg-open")?;
+    if !status.success() {
+        bail!("xdg-open {} failed ({status})", target.display());
+    }
     Ok(())
 }
 
