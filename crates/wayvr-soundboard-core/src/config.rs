@@ -23,8 +23,10 @@ pub struct Config {
     /// Longest button label before it is cut off with an ellipsis.
     pub label_max_chars: usize,
     /// Sound buttons per page; bigger tabs get Prev/Next buttons so the panel never grows
-    /// taller than this.
-    pub page_size: usize,
+    /// Opt-in pagination: at most this many sound buttons per page, with Prev/Next buttons.
+    /// Unset (the default) puts every sound of a tab on one page; VR has room to spare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<usize>,
     /// Hand-written WayVR panels to keep registered alongside the soundboard. WayVR reads a
     /// single `custom_panels` list, so the file this tool writes must list them too.
     pub extra_panels: Vec<String>,
@@ -38,7 +40,7 @@ impl Default for Config {
             volume_step: 10,
             volume_max: 150,
             label_max_chars: 28,
-            page_size: crate::panel::DEFAULT_PAGE_SIZE,
+            page_size: None,
             extra_panels: Vec::new(),
         }
     }

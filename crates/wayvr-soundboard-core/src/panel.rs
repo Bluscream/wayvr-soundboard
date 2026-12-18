@@ -27,13 +27,9 @@ pub struct PanelSpec {
     exe: PathBuf,
     volume: Volume,
     label_max_chars: usize,
-    page_size: usize,
+    page_size: Option<usize>,
     generation: u64,
 }
-
-/// Buttons per page unless [`PanelSpec::with_page_size`] says otherwise: 6 rows of 5 at the
-/// panel's maximum width.
-pub const DEFAULT_PAGE_SIZE: usize = 30;
 
 impl PanelSpec {
     /// The `sounds.list` generation the buttons are built against (see [`crate::list`]).
@@ -45,8 +41,8 @@ impl PanelSpec {
 
     /// Maximum sound buttons per page; larger tabs get Prev/Next buttons.
     #[must_use]
-    pub fn with_page_size(mut self, page_size: usize) -> Self {
-        self.page_size = page_size.max(1);
+    pub fn with_page_size(mut self, page_size: Option<usize>) -> Self {
+        self.page_size = page_size.map(|n| n.max(1));
         self
     }
 
@@ -72,7 +68,7 @@ impl PanelSpec {
             exe: exe.to_path_buf(),
             volume,
             label_max_chars,
-            page_size: DEFAULT_PAGE_SIZE,
+            page_size: None,
             generation: 0,
         })
     }
@@ -112,15 +108,15 @@ struct Page<'a> {
 
 /// Splits every tab into pages of at most `page_size` sounds. An empty tab still gets one
 /// (empty) page so it can be selected.
-fn paginate(lib: &Library, page_size: usize) -> Vec<Page<'_>> {
-    let page_size = page_size.max(1);
+fn paginate(lib: &Library, page_size: Option<usize>) -> Vec<Page<'_>> {
+    let page_size = page_size.map_or(usize::MAX, |n| n.max(1));
     let mut pages = Vec::new();
     let mut next_id = 1;
     for (tab, t) in lib.tabs.iter().enumerate() {
         let count = t.sounds.len().div_ceil(page_size).max(1);
         for index in 0..count {
             let start = (index * page_size).min(t.sounds.len());
-            let end = (start + page_size).min(t.sounds.len());
+            let end = start.saturating_add(page_size).min(t.sounds.len());
             pages.push(Page {
                 tab,
                 index,
@@ -388,7 +384,7 @@ mod tests {
 
     #[test]
     fn paginates_large_tabs() -> Result<(), Error> {
-        let xml = render(&big_lib(65), &spec()?.with_page_size(30));
+        let xml = render(&big_lib(65), &spec()?.with_page_size(Some(30)));
         // 65 sounds -> 3 pages, plus one page for the empty tab.
         assert!(xml.contains(r#"<div id="page_3""#));
         assert!(!xml.contains(r#"<div id="page_4""#));
@@ -412,7 +408,7 @@ mod tests {
 
     #[test]
     fn dead_pager_ends_are_empty_slots() -> Result<(), Error> {
-        let xml = render(&big_lib(65), &spec()?.with_page_size(30));
+        let xml = render(&big_lib(65), &spec()?.with_page_size(Some(30)));
         // 3 pages: page 0 has no Prev, page 2 has no Next, page 1 has both.
         assert_eq!(xml.matches("‹ Prev").count(), 2);
         assert_eq!(xml.matches("Next ›").count(), 2);
@@ -421,6 +417,15 @@ mod tests {
                 .count(),
             2
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pagination_is_opt_in() -> Result<(), Error> {
+        let xml = render(&big_lib(65), &spec()?);
+        assert!(!xml.contains("Page 1 /"), "no pager without page_size");
+        assert!(!xml.contains(r#"<div id="page_2""#), "one page per tab");
+        assert!(xml.contains("play 65 --gen"));
         Ok(())
     }
 
@@ -434,7 +439,7 @@ mod tests {
     #[test]
     fn page_math() {
         let lib = big_lib(60);
-        let pages = paginate(&lib, 30);
+        let pages = paginate(&lib, Some(30));
         assert_eq!(pages.len(), 3);
         assert_eq!((pages[1].first_id, pages[1].sounds.len()), (31, 30));
         assert_eq!((pages[2].tab, pages[2].sounds.len()), (1, 0));

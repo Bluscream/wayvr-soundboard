@@ -42,7 +42,7 @@
     <td align="center" width="50%"><img src="docs/screenshots/volume-controls.png" alt="Volume controls in the title bar, seen in VR" width="100%"></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>The panel</b> · tabs from folders, 30 buttons per page (WayVR default theme)</sub></td>
+    <td align="center"><sub><b>The panel</b> · tabs from folders, here with optional paging (WayVR default theme)</sub></td>
     <td align="center"><sub><b>Volume controls</b> · Vol − / Vol + and Rescan, seen through the headset</sub></td>
   </tr>
   <tr>
@@ -78,9 +78,8 @@
 
 - **A button for every sound.** Point it at one or more folders; every `mp3`, `wav`, `ogg`,
   `oga`, `flac` and `opus` file becomes a button.
-- **Tabs from folders.** Each subfolder gets a tab. Big tabs are split into pages of 30 buttons
-  and the panel is at most 1240 px wide, so a huge folder never makes it endless; tab buttons wrap
-  onto extra rows.
+- **Tabs from folders.** Each subfolder gets a tab, and buttons wrap at a fixed panel width.
+  VR has room, so a tab shows all its sounds at once; set `page_size` to page big tabs instead.
 - **Plays into your mic, with your voice.** Sounds go to a virtual microphone, *VR Soundboard Mic*,
   that also carries your real microphone. Apps just record from it.
 - **You always hear what others hear.** One shared volume for your headset and the mic, adjustable
@@ -196,7 +195,7 @@ again after restarting the app.
 | :--- | :--- |
 | Sound button | Plays the sound to you and into the mic. Press it again while it plays to stop it. |
 | Tab buttons | Switch folder. The highlighted tab is the current one; the number is how many sounds it has. |
-| **‹ Prev** / **Next ›** | Page through tabs with more than 30 sounds. |
+| **‹ Prev** / **Next ›** | Only with `page_size` set: page through big tabs. |
 | **Vol −** / **Vol +** | Shared volume for you and the mic, in steps of 10 % (0-150 %). Applies to sounds already playing too. |
 | **Rescan folder** | Picks up added or removed sounds and folders, then reloads the panel. |
 | **Reload** | Re-reads the panel from disk. |
@@ -253,7 +252,7 @@ split_dirs = ["Sounds"]     # top-level folders whose subfolders become separate
 volume_step = 10            # percent per Vol -/+ press
 volume_max = 150            # above 100 amplifies and may distort
 label_max_chars = 28        # longer names are shortened with "…"
-page_size = 30              # buttons per page before Prev/Next appear
+# page_size = 30            # optional: paginate tabs with Prev/Next (off by default)
 extra_panels = []           # your own WayVR custom panels to keep registered
 ```
 
