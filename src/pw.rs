@@ -24,8 +24,11 @@ pub const MIC_SOURCE: &str = "wayvr_soundboard_mic";
 /// Prefix of every playback stream's `node.name`, used by `stop` and live volume changes.
 const STREAM_PREFIX: &str = "wayvr_sb_play_";
 
+/// Runs a PipeWire tool and returns its stdout. `LC_ALL=C` keeps messages in English so that
+/// they can be matched regardless of the user's locale.
 fn run(cmd: &mut Command) -> Result<String> {
     let out = cmd
+        .env("LC_ALL", "C")
         .output()
         .with_context(|| format!("cannot run {cmd:?}"))?;
     if !out.status.success() {
@@ -181,8 +184,8 @@ fn run_players(
     Ok(())
 }
 
-/// Process ids of this user's running soundboard players, found through `/proc/*/cmdline`.
-fn player_pids() -> Vec<Pid> {
+/// Process ids of this user's processes whose NUL-separated command line matches `pred`.
+fn own_pids(pred: impl Fn(&[&str]) -> bool) -> Vec<Pid> {
     use std::os::unix::fs::MetadataExt as _;
     let me = rustix::process::getuid().as_raw();
     let Ok(entries) = std::fs::read_dir("/proc") else {
@@ -193,17 +196,41 @@ fn player_pids() -> Vec<Pid> {
         .filter(|e| e.metadata().is_ok_and(|m| m.uid() == me))
         .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
         .filter(|&pid| {
-            std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| {
-                let cmd = String::from_utf8_lossy(&cmd);
-                cmd.starts_with("pw-play\0") && cmd.contains(STREAM_PREFIX)
+            std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|raw| {
+                let text = String::from_utf8_lossy(&raw);
+                let args: Vec<&str> = text.split('\0').collect();
+                pred(&args)
             })
         })
         .filter_map(Pid::from_raw)
         .collect()
 }
 
-/// Stops every soundboard sound that is playing.
+/// Running `wayvr-soundboard play` processes (other than this one).
+fn play_pids() -> Vec<Pid> {
+    let me = rustix::process::getpid();
+    own_pids(|a| {
+        a.first().is_some_and(|p| p.ends_with("wayvr-soundboard")) && a.get(1) == Some(&"play")
+    })
+    .into_iter()
+    .filter(|&p| p != me)
+    .collect()
+}
+
+/// Process ids of this user's running soundboard players (`pw-play` with our stream name).
+fn player_pids() -> Vec<Pid> {
+    own_pids(|a| a.first() == Some(&"pw-play") && a.iter().any(|x| x.contains(STREAM_PREFIX)))
+}
+
+/// Stops every soundboard sound that is playing. The `play` processes get SIGUSR1 (the same
+/// signal a second button press sends), so they stop their players and exit cleanly instead
+/// of reporting the killed players as a playback error; leftover players are killed directly.
 pub fn stop_all() -> usize {
+    for pid in play_pids() {
+        if let Err(e) = kill_process(pid, Signal::USR1) {
+            debug!("play {pid:?}: {e}");
+        }
+    }
     let pids = player_pids();
     for &pid in &pids {
         if let Err(e) = kill_process(pid, Signal::TERM) {
@@ -260,66 +287,44 @@ fn update_label(volume: Volume) {
     }
 }
 
-/// An application's input ports and the foreign sources currently linked into them, parsed
-/// from `pw-link -l`.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct AppInputs {
-    inputs: Vec<String>,
-    foreign: Vec<(String, String)>,
+/// Running recording streams (`Stream/Input/Audio`) whose `application.name` or `node.name`
+/// is `app`.
+fn app_input_streams(app: &str) -> Result<Vec<u64>> {
+    let dump: serde_json::Value = serde_json::from_str(&run(&mut Command::new("pw-dump"))?)
+        .context("pw-dump returned invalid JSON")?;
+    Ok(input_streams_named(&dump, app))
 }
 
-fn parse_links(links: &str, node_name: &str) -> AppInputs {
-    let mut out = AppInputs::default();
-    let mut current: Option<&str> = None;
-    for line in links.lines() {
-        if !line.starts_with(' ') {
-            current = line
-                .strip_prefix(node_name)
-                .filter(|r| r.starts_with(":input"))
-                .map(|_| line);
-            if let Some(port) = current {
-                out.inputs.push(port.to_owned());
-            }
-        } else if let (Some(input), Some(src)) = (current, line.trim().strip_prefix("|<- "))
-            && !src.starts_with(MIC_SOURCE)
-        {
-            out.foreign.push((src.to_owned(), input.to_owned()));
-        }
-    }
-    out
+fn input_streams_named(dump: &serde_json::Value, app: &str) -> Vec<u64> {
+    dump.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| {
+            let p = &o["info"]["props"];
+            p["media.class"] == "Stream/Input/Audio"
+                && (p["application.name"] == app || p["node.name"] == app)
+        })
+        .filter_map(|o| o["id"].as_u64())
+        .collect()
 }
 
-/// Reconnects a running application's mic input to the virtual mic. The new links are made
-/// before the old ones are removed, so a failure never leaves the app without a microphone.
-/// Returns the number of input ports now fed by the virtual mic.
-pub fn relink_app(node_name: &str) -> Result<usize> {
+/// Points the running app's recording streams at the virtual mic through the `default`
+/// metadata (what desktop volume panels do). WirePlumber makes the links itself and re-makes
+/// them when the mic restarts. Returns how many streams were switched; 0 when the app is not
+/// recording right now.
+pub fn route_live(app: &str) -> Result<usize> {
     ensure_mix()?;
-    let app = parse_links(&run(Command::new("pw-link").arg("-l"))?, node_name);
-    if app.inputs.is_empty() {
-        bail!("no running audio input named {node_name:?}; is the app recording right now?");
+    let streams = app_input_streams(app)?;
+    for id in &streams {
+        run(Command::new("pw-metadata").args([
+            "-n",
+            "default",
+            &id.to_string(),
+            "target.object",
+            MIC_SOURCE,
+        ]))?;
     }
-    let mut linked = 0;
-    for input in &app.inputs {
-        // Stereo inputs get matching channels; mono inputs take the left channel.
-        let ch = if input.ends_with("_FR") { "FR" } else { "FL" };
-        let out = Command::new("pw-link")
-            .args([&format!("{MIC_SOURCE}:capture_{ch}"), input])
-            .output()
-            .context("cannot run pw-link")?;
-        let err = String::from_utf8_lossy(&out.stderr);
-        if out.status.success() || err.contains("File exists") {
-            linked += 1;
-        } else {
-            warn!("cannot link {MIC_SOURCE} to {input}: {}", err.trim());
-        }
-    }
-    if linked < app.inputs.len() {
-        bail!("{node_name} could not be connected to the virtual mic; left unchanged");
-    }
-    for (src, dst) in &app.foreign {
-        run(Command::new("pw-link").args(["-d", src, dst]))?;
-    }
-    Ok(linked)
+    Ok(streams.len())
 }
 
 #[cfg(test)]
@@ -340,27 +345,21 @@ mod tests {
     }
 
     #[test]
-    fn parses_app_links() {
-        let links = "VRChat.exe:input_MONO
-  |<- wivrn.source:capture_MONO
-  |<- wayvr_soundboard_mic:capture_FL
-other:input_FL
-  |<- x:y
-VRChat.exe:output_FL
-  |-> sink:playback_FL
-";
-        let app = parse_links(links, "VRChat.exe");
-        assert_eq!(app.inputs, ["VRChat.exe:input_MONO"]);
-        assert_eq!(
-            app.foreign,
-            [(
-                "wivrn.source:capture_MONO".to_owned(),
-                "VRChat.exe:input_MONO".to_owned()
-            )]
-        );
+    fn finds_app_input_streams_only() {
+        let dump = serde_json::json!([
+            { "id": 156, "info": { "props": { "media.class": "Stream/Input/Audio",
+                "application.name": "VRChat.exe", "node.name": "VRChat.exe" } } },
+            { "id": 157, "info": { "props": { "media.class": "Stream/Output/Audio",
+                "application.name": "VRChat.exe" } } },
+            { "id": 200, "info": { "props": { "media.class": "Stream/Input/Audio",
+                "application.name": "Chromium", "node.name": "Chromium input" } } },
+            { "id": 3, "type": "PipeWire:Interface:Client" }
+        ]);
+        assert_eq!(input_streams_named(&dump, "VRChat.exe"), [156]);
+        assert_eq!(input_streams_named(&dump, "Chromium input"), [200]);
         assert!(
-            parse_links(links, "VRChat").inputs.is_empty(),
-            "prefix must not match"
+            input_streams_named(&dump, "VRChat").is_empty(),
+            "no prefix matching"
         );
     }
 }

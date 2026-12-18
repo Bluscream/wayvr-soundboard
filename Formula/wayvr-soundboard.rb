@@ -3,7 +3,6 @@
 class WayvrSoundboard < Formula
   desc "Soundboard panel for WayVR that plays into a PipeWire virtual microphone"
   homepage "https://github.com/Bluscream/wayvr-soundboard"
-  version "0.1.0"
   license "MIT"
 
   # Filled in at release time: `shasum -a 256 wayvr-soundboard-*-linux`.

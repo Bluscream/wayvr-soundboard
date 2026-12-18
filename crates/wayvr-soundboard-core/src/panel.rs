@@ -142,7 +142,7 @@ pub fn render(lib: &Library, spec: &PanelSpec) -> String {
     let names: Vec<String> = lib
         .tabs
         .iter()
-        .map(|t| format!("{} ({})", t.name, t.sounds.len()))
+        .map(|t| format!("{} ({})", label(&t.name, usize::MAX), t.sounds.len()))
         .collect();
     let pages = paginate(lib, spec.page_size);
     // Global page index of each tab's first page: where a tab button jumps to.

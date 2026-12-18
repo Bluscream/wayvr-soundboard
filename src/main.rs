@@ -69,6 +69,15 @@ fn main() -> Result<()> {
         .format_timestamp(None)
         .init();
     let cli = Cli::parse();
+    // WayVR sends SIGUSR1 when a button is pressed again while its command still runs. Only
+    // `play` gives that a meaning (stop); for scan/vol/stop it must not kill a half-done run.
+    if !matches!(cli.command, Cmd::Play { .. }) {
+        signal_hook::flag::register(
+            signal_hook::consts::SIGUSR1,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+        .context("cannot install the SIGUSR1 handler")?;
+    }
     let paths = Paths::from_env()?;
     match cli.command {
         Cmd::Install {

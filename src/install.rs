@@ -143,10 +143,11 @@ pub fn uninstall(paths: &Paths, purge: bool) -> Result<()> {
 }
 
 fn route_rules(paths: &Paths) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(&paths.wireplumber_dir) else {
-        return Vec::new();
-    };
-    entries
+    paths
+        .route_dirs()
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| {
@@ -187,29 +188,33 @@ fn validate_app_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// WirePlumber rule pointing the app's microphone stream at the virtual mic.
-fn route_rule(node_name: &str) -> String {
+/// Rule giving the app's streams the virtual mic as their target. `section` is
+/// `pulse.rules` (pipewire-pulse) or `stream.rules` (native clients); both share the syntax.
+/// The match has to be on `application.name` alone (`media.class` is not known yet when the
+/// rules are applied), so the app's playback streams get the target too; tested: WirePlumber
+/// cannot link playback to a source and keeps them on the default output.
+fn route_rule(section: &str, app: &str) -> String {
     format!(
-        "# {MARKER}: {node_name} records from \"VR Soundboard Mic\".\n\
-         stream.rules = [\n  {{\n    matches = [\n      {{ node.name = \"{node_name}\", media.class = \"Stream/Input/Audio\" }}\n    ]\n    \
-         actions = {{\n      update-props = {{\n        target.object = \"{}\"\n      }}\n    }}\n  }}\n]\n",
+        "# {MARKER}: {app} records from \"VR Soundboard Mic\".\n\
+         {section} = [\n  {{\n    matches = [ {{ application.name = \"{app}\" }} ]\n    \
+         actions = {{ update-props = {{ target.object = \"{}\" }} }}\n  }}\n]\n",
         pw::MIC_SOURCE
     )
 }
 
-/// Makes `node_name` (e.g. `VRChat.exe`) record from the virtual mic: right now, and from
-/// WirePlumber's next start on (usually the next login).
-pub fn route(paths: &Paths, node_name: &str) -> Result<()> {
-    validate_app_name(node_name)?;
-    let rule = paths.route_rule(&slug(node_name));
-    write_owned(&rule, &route_rule(node_name))?;
-    info!(
-        "wrote {}; WirePlumber applies it from its next start (usually your next login)",
-        rule.display()
-    );
-    match pw::relink_app(node_name) {
-        Ok(n) => info!("{node_name} is recording from VR Soundboard Mic now ({n} input(s))"),
-        Err(e) => warn!("not rewired right now: {e:#}"),
+/// Makes `app` (e.g. `VRChat.exe`) record from the virtual mic: immediately if it is
+/// recording right now, and whenever it starts once pipewire-pulse / the app's PipeWire
+/// client have re-read their config (usually from the next login).
+pub fn route(paths: &Paths, app: &str) -> Result<()> {
+    validate_app_name(app)?;
+    let name = Paths::route_file_name(&slug(app));
+    let [pulse_dir, client_dir] = paths.route_dirs();
+    write_owned(&pulse_dir.join(&name), &route_rule("pulse.rules", app))?;
+    write_owned(&client_dir.join(&name), &route_rule("stream.rules", app))?;
+    info!("saved the route for {app}; it applies to new streams from your next login");
+    match pw::route_live(app)? {
+        0 => info!("{app} is not recording right now; it is switched when it next starts"),
+        n => info!("{app} is recording from VR Soundboard Mic now ({n} stream(s))"),
     }
     Ok(())
 }
@@ -235,11 +240,19 @@ mod tests {
     }
 
     #[test]
-    fn rule_targets_mic_and_is_marked() {
-        let r = route_rule("VRChat.exe");
-        assert!(r.contains(r#"node.name = "VRChat.exe""#));
-        assert!(r.contains(&format!("target.object = \"{}\"", pw::MIC_SOURCE)));
-        assert!(wayvr_soundboard_core::is_generated(&r));
+    fn rules_target_mic_by_application_name() {
+        // Regression: a WirePlumber `stream.rules` file never set the target; the rules must
+        // go to pipewire-pulse (`pulse.rules`) and native clients (`stream.rules`).
+        for section in ["pulse.rules", "stream.rules"] {
+            let r = route_rule(section, "VRChat.exe");
+            assert!(r.contains(&format!("{section} = [")), "{r}");
+            assert!(r.contains(r#"application.name = "VRChat.exe""#), "{r}");
+            assert!(
+                r.contains(&format!("target.object = \"{}\"", pw::MIC_SOURCE)),
+                "{r}"
+            );
+            assert!(wayvr_soundboard_core::is_generated(&r));
+        }
     }
 
     #[test]

@@ -60,7 +60,7 @@
   themselves.
 - **Tap again to stop.** Pressing a playing sound's button stops it; **Stop** stops everything.
 - **App routing.** `wayvr-soundboard route VRChat.exe` switches an app to the soundboard mic right
-  away and keeps it there from your next login on.
+  away (it stays connected even if the mic restarts) and remembers it from your next login on.
 - **One native binary.** Written in Rust. No Python, no scripts, no daemon of its own: the virtual
   mic is a tiny PipeWire process managed by systemd.
 - **Careful with your files.** It only ever overwrites or deletes files it generated itself
@@ -91,7 +91,7 @@ Your main audio is never restarted, and your real devices' settings are not touc
 
 | What | Why |
 | :--- | :--- |
-| Linux (x86_64 or aarch64) with **PipeWire** + **WirePlumber** | The virtual mic and playback (`pipewire`, `pw-play`, `pw-link`, `pw-dump`, `wpctl` ship with PipeWire) |
+| Linux (x86_64 or aarch64) with **PipeWire** + **WirePlumber** | The virtual mic and playback (`pipewire`, `pw-play`, `pw-link`, `pw-dump`, `pw-metadata`, `wpctl` ship with PipeWire). mp3 and opus playback needs a recent libsndfile (any current distro). |
 | **systemd** user session | Runs the virtual mic in the background |
 | **[WayVR](https://github.com/wayvr-org/wayvr)** | Shows the panel in VR (tested with 26.8) |
 | *Optional:* `wayvrctl` from the [WayVR releases](https://github.com/wayvr-org/wayvr/releases) | Live volume number in the panel |
@@ -157,10 +157,11 @@ Either select **VR Soundboard Mic** as the microphone in the app, or let the too
 wayvr-soundboard route VRChat.exe
 ```
 
-The name is the app's recording stream as shown by `wpctl status` under *Streams*. The app is
-switched immediately; a rule file keeps it on the soundboard mic once WirePlumber restarts (usually
-your next login). Until then, an app you restart goes back to your default mic, so run `route`
-again after restarting it.
+The name is the app's name as shown by `wpctl status` under *Streams* (for Proton games, the
+`.exe` name). A running app is switched immediately, and stays on the soundboard mic even when the
+mic service restarts. Small rule files make it start on the soundboard mic every time, from your
+next login on (they are read when PipeWire's PulseAudio service starts). Until then, run `route`
+again after restarting the app.
 
 > [!WARNING]
 > **Never make "VR Soundboard Mic" your system-wide default microphone.** It mixes in your default
@@ -219,7 +220,7 @@ Soundboard/
 | `wayvr-soundboard play ID\|FILE` | Plays a sound by panel id or file path (`./123` for a file named `123`). |
 | `wayvr-soundboard stop` | Stops all soundboard sounds. |
 | `wayvr-soundboard vol [up\|down\|get\|PERCENT]` | Shows or changes the shared volume. |
-| `wayvr-soundboard route APP` | Switches an app to the soundboard mic now and from the next login on. |
+| `wayvr-soundboard route APP` | Switches an app to the soundboard mic now and remembers it from the next login on. |
 | `wayvr-soundboard uninstall [--purge]` | Removes everything it created; `--purge` also deletes the config. |
 
 Add `RUST_LOG=debug` in front of any command for detailed output.
@@ -255,7 +256,7 @@ config file also sets `custom_panels`.
 | `~/.config/wayvr/conf.d/wayvr-soundboard.yaml` | Registers the panels with WayVR |
 | `~/.config/pipewire/wayvr-soundboard.conf` | The virtual mic |
 | `~/.config/systemd/user/wayvr-soundboard-mic.service` | Runs the virtual mic |
-| `~/.config/wireplumber/wireplumber.conf.d/60-wayvr-soundboard-*.conf` | App routes |
+| `~/.config/pipewire/pipewire-pulse.conf.d/60-wayvr-soundboard-*.conf`, `~/.config/pipewire/client.conf.d/60-wayvr-soundboard-*.conf` | App routes |
 
 (`~/.config` stands for `$XDG_CONFIG_HOME` if you set it.)
 
@@ -271,7 +272,8 @@ wayvr-soundboard uninstall --purge && rm ~/.local/bin/wayvr-soundboard
 ```
 
 Then remove the watch button you added and restart WayVR. Apps that were routed to the soundboard
-mic use your default mic again after they restart.
+mic use your default mic again after they restart. Uninstalling also removes the panel
+registration, including any `extra_panels` you listed; re-add those to WayVR yourself if needed.
 
 ## Troubleshooting
 
