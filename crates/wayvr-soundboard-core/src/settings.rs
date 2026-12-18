@@ -144,6 +144,15 @@ const PREAMBLE: &str = r#"<layout version="2">
       <rectangle macro="decorative_rect" flex_direction="column" gap="12" min_width="760">
 "#;
 
+/// `/home/me/Music` -> `~/Music`: shorter in VR, and no user name in screenshots.
+fn tilde(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Renders the settings panel for `cfg`. `name` is the settings panel's own WayVR name.
 #[must_use]
 pub fn render_settings(cfg: &Config, spec: &PanelSpec, name: &str) -> String {
@@ -207,10 +216,11 @@ pub fn render_settings(cfg: &Config, spec: &PanelSpec, name: &str) -> String {
         }
         out.push_str("        </div>\n");
     }
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let folders: Vec<String> = cfg
         .sound_dirs
         .iter()
-        .map(|d| d.display().to_string())
+        .map(|d| tilde(d, home.as_deref()))
         .collect();
     let _ = write!(
         out,
@@ -258,6 +268,18 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn home_is_shortened() {
+        let home = Path::new("/home/me");
+        assert_eq!(
+            tilde(Path::new("/home/me/Music/S"), Some(home)),
+            "~/Music/S"
+        );
+        assert_eq!(tilde(Path::new("/home/me"), Some(home)), "~");
+        assert_eq!(tilde(Path::new("/data/S"), Some(home)), "/data/S");
+        assert_eq!(tilde(Path::new("/home/meow/x"), Some(home)), "/home/meow/x");
     }
 
     #[test]

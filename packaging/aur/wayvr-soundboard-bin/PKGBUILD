@@ -1,7 +1,7 @@
 # Maintainer: Bluscream <https://github.com/Bluscream>
 pkgname=wayvr-soundboard-bin
 _name=wayvr-soundboard
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Soundboard panel for WayVR that plays into a PipeWire virtual microphone (prebuilt static binary)"
 arch=('x86_64' 'aarch64')
