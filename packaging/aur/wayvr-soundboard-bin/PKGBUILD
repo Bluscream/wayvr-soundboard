@@ -16,8 +16,8 @@ source=("LICENSE-$pkgver::https://raw.githubusercontent.com/Bluscream/wayvr-soun
 source_x86_64=("$_name-$pkgver-x86_64::$url/releases/download/v$pkgver/$_name-x86_64-linux")
 source_aarch64=("$_name-$pkgver-aarch64::$url/releases/download/v$pkgver/$_name-aarch64-linux")
 sha256sums=('0d97f3830573b543abf3b7e6b7d3bc050d1a4dfac1d2698fd2abfcec6e6cb8a5')
-sha256sums_x86_64=('1b42640ed497a9e68dc3d799ed8c29c79fa0df0b3f8cd0b0c6b99dfa4f34ef3c')
-sha256sums_aarch64=('71fb852883753825d6e1637bcad2ddeb679cc5ad88f9e50731fb6246f5af2465')
+sha256sums_x86_64=('f58937ae78ae52bb6bed5b12363f535159e35c7fae6ed53937aad613523101fe')
+sha256sums_aarch64=('67af257b96c91c72e7b0f6fef0b0dc72759917f93bf25a59f97063eba8b62363')
 
 package() {
     install -Dm755 "$_name-$pkgver-$CARCH" "$pkgdir/usr/bin/$_name"

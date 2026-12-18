@@ -11,7 +11,7 @@ makedepends=('cargo')
 optdepends=('wayvr: the VR overlay that shows the panel'
             'xdg-utils: the settings panel buttons that open the config and sound folder')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('326f6cf2c4ab1c92bd14a12052b563c32eb73ea461210da96844ae555a5d15d9')
+sha256sums=('387a49fd0c70742616dd68de959895fb2f6227e1cc48cd407807051fdaf4201c')
 
 prepare() {
     cd "$pkgname-$pkgver"
