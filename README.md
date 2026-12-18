@@ -13,7 +13,7 @@
   <a href="https://github.com/Bluscream/wayvr-soundboard/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Bluscream/wayvr-soundboard/total?style=flat-square&color=3ee0c0"></a>
   <a href="https://github.com/Bluscream/wayvr-soundboard/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Bluscream/wayvr-soundboard?style=flat-square&color=2aa6cf"></a>
   <a href="https://github.com/Bluscream/wayvr-soundboard/commits"><img alt="Last commit" src="https://img.shields.io/github/last-commit/Bluscream/wayvr-soundboard?style=flat-square&color=0f4a66"></a>
-  <img alt="Static binary, about 2.5 MB" src="https://img.shields.io/badge/binary-static%20%C2%B7%20~2.5%20MB-17a88f?style=flat-square">
+  <img alt="Static binary, about 3 MB" src="https://img.shields.io/badge/binary-static%20%C2%B7%20~3%20MB-17a88f?style=flat-square">
   <img alt="Nix flake" src="https://img.shields.io/badge/nix-flake-5277c3?style=flat-square&logo=nixos&logoColor=white">
 </p>
 
