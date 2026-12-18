@@ -273,9 +273,14 @@ fn header(out: &mut String, spec: &PanelSpec) {
     );
 }
 
-/// A button that switches from page `from` to page `to` (show on press, hide on release),
-/// or an inert highlighted/greyed button when `to` is `None`.
+/// A button that switches from page `from` to page `to` (show on press, hide on release).
+/// With `to == None` it is the highlighted current tab, or (not highlighted) an empty slot of
+/// the same size, so "‹ Prev" on the first page does not look clickable while doing nothing.
 fn nav_button(out: &mut String, text: &str, from: usize, to: Option<usize>, highlight: bool) {
+    if to.is_none() && !highlight {
+        out.push_str("            <div min_width=\"160\" min_height=\"44\" />\n");
+        return;
+    }
     let text = escape(text);
     let color = if highlight { r#" color="primary""# } else { "" };
     let weight = if highlight { r#" weight="bold""# } else { "" };
@@ -402,6 +407,20 @@ mod tests {
         assert!(xml.contains(
             r#"_press="::ElementSetDisplay page_3 flex" _release="::ElementSetDisplay page_2 none""#
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn dead_pager_ends_are_empty_slots() -> Result<(), Error> {
+        let xml = render(&big_lib(65), &spec()?.with_page_size(30));
+        // 3 pages: page 0 has no Prev, page 2 has no Next, page 1 has both.
+        assert_eq!(xml.matches("‹ Prev").count(), 2);
+        assert_eq!(xml.matches("Next ›").count(), 2);
+        assert_eq!(
+            xml.matches(r#"<div min_width="160" min_height="44" />"#)
+                .count(),
+            2
+        );
         Ok(())
     }
 

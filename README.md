@@ -24,7 +24,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/panel.png" alt="The soundboard panel open in VR" width="760">
+  <img src="docs/screenshots/panel.png" alt="The soundboard panel: tabs, a page of sound buttons, volume and stop controls" width="820"><br>
+  <sub>The panel in WayVR's default theme (rendered on the desktop with WayVR's <code>uidev</code> previewer). It follows whatever WayVR theme you use.</sub>
 </p>
 
 ---
@@ -168,7 +169,8 @@ again after restarting it.
 ## Using the soundboard
 
 <p align="center">
-  <img src="docs/screenshots/volume-controls.png" alt="Title bar with Vol -, Vol 100%, Vol + and Rescan folder" width="640">
+  <img src="docs/screenshots/volume-controls.png" alt="Title bar with Vol -, Vol 100%, Vol + and Rescan folder" width="640"><br>
+  <sub>The same panel seen through the headset, with a custom WayVR colour theme.</sub>
 </p>
 
 | Control | What it does |
