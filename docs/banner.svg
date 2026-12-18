@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="wayvr-soundboard: a soundboard for WayVR that plays into your mic">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1a2e"/>
+      <stop offset="1" stop-color="#03090f"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ee0c0"/>
+      <stop offset="1" stop-color="#17a88f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="url(#bg)"/>
+  <!-- faint pad grid in the background -->
+  <g fill="none" stroke="#123850" stroke-width="3" opacity="0.8">
+    <rect x="1020" y="40" width="72" height="56" rx="12"/><rect x="1104" y="40" width="72" height="56" rx="12"/><rect x="1188" y="40" width="72" height="56" rx="12"/>
+    <rect x="1020" y="106" width="72" height="56" rx="12"/><rect x="1188" y="106" width="72" height="56" rx="12"/>
+    <rect x="1020" y="172" width="72" height="56" rx="12"/><rect x="1104" y="172" width="72" height="56" rx="12"/><rect x="1188" y="172" width="72" height="56" rx="12"/>
+    <rect x="1020" y="238" width="72" height="56" rx="12"/><rect x="1104" y="238" width="72" height="56" rx="12"/><rect x="1188" y="238" width="72" height="56" rx="12"/>
+  </g>
+  <rect x="1104" y="106" width="72" height="56" rx="12" fill="url(#hot)" opacity="0.9"/>
+  <!-- logo -->
+  <g transform="translate(64 64) scale(0.75)">
+    <rect x="8" y="8" width="240" height="240" rx="52" fill="#0d1f35" stroke="#1f8fb0" stroke-width="6"/>
+    <g fill="#0f4a66" stroke="#2aa6cf" stroke-width="4">
+      <rect x="44" y="44" width="48" height="48" rx="12"/><rect x="104" y="44" width="48" height="48" rx="12"/><rect x="164" y="44" width="48" height="48" rx="12"/>
+      <rect x="44" y="104" width="48" height="48" rx="12"/><rect x="164" y="104" width="48" height="48" rx="12"/>
+      <rect x="44" y="164" width="48" height="48" rx="12"/><rect x="104" y="164" width="48" height="48" rx="12"/><rect x="164" y="164" width="48" height="48" rx="12"/>
+    </g>
+    <rect x="104" y="104" width="48" height="48" rx="12" fill="url(#hot)" stroke="#a8fff0" stroke-width="4"/>
+    <g fill="none" stroke="#3ee0c0" stroke-width="5" stroke-linecap="round"><path d="M128 118 v20"/><path d="M118 122 v12"/><path d="M138 122 v12"/></g>
+  </g>
+  <g font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="300" y="150" font-size="66" font-weight="800" fill="#e8fbff">wayvr-soundboard</text>
+    <text x="302" y="204" font-size="30" fill="#7fd8ee">A soundboard in VR that plays into your mic.</text>
+    <text x="302" y="248" font-size="22" fill="#4f8ea8">WayVR panel · PipeWire virtual mic · native Rust</text>
+  </g>
+</svg>

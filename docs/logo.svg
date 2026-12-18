@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="wayvr-soundboard logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10223a"/>
+      <stop offset="1" stop-color="#05101c"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ee0c0"/>
+      <stop offset="1" stop-color="#17a88f"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)" stroke="#1f8fb0" stroke-width="6"/>
+  <!-- 3x3 soundboard grid, one pad lit -->
+  <g fill="#0f4a66" stroke="#2aa6cf" stroke-width="4">
+    <rect x="44" y="44" width="48" height="48" rx="12"/>
+    <rect x="104" y="44" width="48" height="48" rx="12"/>
+    <rect x="164" y="44" width="48" height="48" rx="12"/>
+    <rect x="44" y="104" width="48" height="48" rx="12"/>
+    <rect x="164" y="104" width="48" height="48" rx="12"/>
+    <rect x="44" y="164" width="48" height="48" rx="12"/>
+    <rect x="104" y="164" width="48" height="48" rx="12"/>
+    <rect x="164" y="164" width="48" height="48" rx="12"/>
+  </g>
+  <rect x="104" y="104" width="48" height="48" rx="12" fill="url(#hot)" stroke="#a8fff0" stroke-width="4"/>
+  <!-- sound waves from the lit pad -->
+  <g fill="none" stroke="#3ee0c0" stroke-width="5" stroke-linecap="round">
+    <path d="M128 118 v20"/>
+    <path d="M118 122 v12"/>
+    <path d="M138 122 v12"/>
+  </g>
+</svg>

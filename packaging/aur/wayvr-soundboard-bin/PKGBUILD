@@ -1,0 +1,25 @@
+# Maintainer: Bluscream <https://github.com/Bluscream>
+pkgname=wayvr-soundboard-bin
+_name=wayvr-soundboard
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Soundboard panel for WayVR that plays into a PipeWire virtual microphone (prebuilt static binary)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Bluscream/wayvr-soundboard"
+license=('MIT')
+depends=('pipewire' 'wireplumber')
+optdepends=('wayvr: the VR overlay that shows the panel')
+provides=("$_name")
+conflicts=("$_name")
+source=("LICENSE-$pkgver::https://raw.githubusercontent.com/Bluscream/wayvr-soundboard/v$pkgver/LICENSE")
+source_x86_64=("$_name-$pkgver-x86_64::$url/releases/download/v$pkgver/$_name-x86_64-linux")
+source_aarch64=("$_name-$pkgver-aarch64::$url/releases/download/v$pkgver/$_name-aarch64-linux")
+# Filled in by `updpkgsums` once the v$pkgver release exists on GitHub.
+sha256sums=('SKIP')
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+    install -Dm755 "$_name-$pkgver-$CARCH" "$pkgdir/usr/bin/$_name"
+    install -Dm644 "LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,46 @@
+# Maintainer: Bluscream <https://github.com/Bluscream>
+pkgname=wayvr-soundboard-git
+_name=wayvr-soundboard
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="Soundboard panel for WayVR that plays into a PipeWire virtual microphone (latest git)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Bluscream/wayvr-soundboard"
+license=('MIT')
+depends=('pipewire' 'wireplumber' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'git')
+optdepends=('wayvr: the VR overlay that shows the panel')
+provides=("$_name")
+conflicts=("$_name")
+source=("$_name::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$_name"
+    git describe --long --tags --abbrev=7 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' ||
+        printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+    cd "$_name"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$_name"
+    export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+check() {
+    cd "$_name"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --workspace
+}
+
+package() {
+    cd "$_name"
+    install -Dm755 target/release/wayvr-soundboard -t "$pkgdir/usr/bin/"
+    install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

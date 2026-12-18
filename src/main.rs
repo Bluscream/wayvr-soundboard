@@ -92,12 +92,34 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The path the panel buttons should call. Package managers install into versioned folders
+/// (`Cellar/wayvr-soundboard/0.1.0/bin`, `/nix/store/<hash>-…`) that vanish on upgrade, so a
+/// `PATH` entry that links to this same binary is preferred over the resolved path.
+fn stable_exe() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("cannot determine this program's path")?;
+    let real = std::fs::canonicalize(&exe).unwrap_or_else(|_| exe.clone());
+    let name = exe
+        .file_name()
+        .context("program path has no file name")?
+        .to_owned();
+    let on_path = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join(&name))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .find(|cand| std::fs::canonicalize(cand).is_ok_and(|c| c == real));
+    Ok(on_path.unwrap_or(real))
+}
+
 fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
     if cfg.sound_dirs.is_empty() {
         bail!("no sound folder configured; run `wayvr-soundboard install --sounds <FOLDER>`");
     }
     let lib = scan(&cfg.sound_dirs, &cfg.split_dirs)?;
-    let exe = std::env::current_exe().context("cannot determine this program's path")?;
+    let exe = stable_exe()?;
     let spec = PanelSpec::new(PANEL, &exe, current_volume(paths)?, cfg.label_max_chars)?
         .with_page_size(cfg.page_size);
     let mut list = String::new();
