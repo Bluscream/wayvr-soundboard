@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result, bail};
 use log::info;
-use wayvr_soundboard_core::is_generated;
+use wayvr_soundboard_core::{Channel, is_generated};
 
 /// Name of the WayVR custom panel (`theme/gui/<PANEL>.xml`). Deliberately specific: a generic
 /// name like `sounds` could collide with a panel the user wrote themselves.
@@ -43,8 +43,13 @@ impl Paths {
         self.config_dir.join("config.toml")
     }
 
-    /// Current volume in percent, one number.
-    pub fn volume_file(&self) -> PathBuf {
+    /// One channel's volume in percent, one number (`volume-send`, `volume-listen`).
+    pub fn volume_file(&self, ch: Channel) -> PathBuf {
+        self.config_dir.join(format!("volume-{}", ch.name()))
+    }
+
+    /// The single shared volume of older versions; the starting value for both channels.
+    pub fn legacy_volume_file(&self) -> PathBuf {
         self.config_dir.join("volume")
     }
 

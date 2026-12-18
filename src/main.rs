@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use log::{info, warn};
-use wayvr_soundboard_core::{Config, PanelSpec, Volume, list, panel_registration, render, scan};
+use wayvr_soundboard_core::{
+    Channel, Config, PanelSpec, Volume, Volumes, list, panel_registration, render, scan,
+};
 
 use crate::paths::{PANEL, Paths, write_file, write_owned};
 
@@ -51,8 +53,10 @@ enum Cmd {
     },
     /// Stop every soundboard sound.
     Stop,
-    /// Show or change the shared volume of speakers and mic.
+    /// Show or change the volumes: `vol` shows both, `vol send up`, `vol listen 80`, …
     Vol {
+        /// `send` (into the mic: what others hear) or `listen` (your speakers). Omit to show both.
+        channel: Option<String>,
         /// `up`, `down`, `get` or a percentage.
         #[arg(default_value = "get")]
         change: String,
@@ -98,10 +102,10 @@ fn main() -> Result<()> {
         Cmd::Scan => do_scan(&paths, &Config::load(&paths.config_file())?)?,
         Cmd::Play { target, generation } => {
             let file = resolve_target(&paths, &target, generation)?;
-            pw::play(&file, current_volume(&paths)?)?;
+            pw::play(&file, current_volumes(&paths)?)?;
         }
-        Cmd::Stop => info!("stopped {} player(s)", pw::stop_all()),
-        Cmd::Vol { change } => volume(&paths, &change)?,
+        Cmd::Stop => info!("stopped {} sound(s)", pw::stop_all()),
+        Cmd::Vol { channel, change } => volume(&paths, channel.as_deref(), &change)?,
         Cmd::Route { app } => install::route(&paths, &app)?,
     }
     Ok(())
@@ -142,7 +146,7 @@ fn do_scan(paths: &Paths, cfg: &Config) -> Result<()> {
     }
     let lib = scan(&cfg.sound_dirs, &cfg.split_dirs)?;
     let exe = stable_exe()?;
-    let spec = PanelSpec::new(PANEL, &exe, current_volume(paths)?, cfg.label_max_chars)?
+    let spec = PanelSpec::new(PANEL, &exe, current_volumes(paths)?, cfg.label_max_chars)?
         .with_page_size(cfg.page_size);
     let (list_text, generation) = list::render(&lib);
     let spec = spec.with_generation(generation);
@@ -172,30 +176,49 @@ fn resolve_target(paths: &Paths, target: &str, generation: Option<u64>) -> Resul
     Ok(list::lookup(&text, id, generation)?)
 }
 
-fn current_volume(paths: &Paths) -> Result<Volume> {
+fn current_volumes(paths: &Paths) -> Result<Volumes> {
     let max = Config::load(&paths.config_file())?.volume_max;
-    Ok(std::fs::read_to_string(paths.volume_file())
-        .map_or(Volume::DEFAULT, |s| Volume::parse_state(&s, max)))
+    let legacy = std::fs::read_to_string(paths.legacy_volume_file())
+        .map_or(Volume::DEFAULT, |s| Volume::parse_state(&s, max));
+    let read = |ch| {
+        std::fs::read_to_string(paths.volume_file(ch))
+            .map_or(legacy, |s| Volume::parse_state(&s, max))
+    };
+    Ok(Volumes {
+        send: read(Channel::Send),
+        listen: read(Channel::Listen),
+    })
 }
 
-fn volume(paths: &Paths, change: &str) -> Result<()> {
+fn volume(paths: &Paths, channel: Option<&str>, change: &str) -> Result<()> {
     let cfg = Config::load(&paths.config_file())?;
-    let now = current_volume(paths)?;
+    let now = current_volumes(paths)?;
+    let Some(name) = channel else {
+        println!(
+            "send {}\nlisten {}",
+            now.send.percent(),
+            now.listen.percent()
+        );
+        return Ok(());
+    };
+    let ch = Channel::parse(name)
+        .with_context(|| format!("{name:?} is not a volume; use `send` or `listen`"))?;
+    let cur = now.get(ch);
     let new = match change {
         "get" => {
-            println!("{}", now.percent());
+            println!("{}", cur.percent());
             return Ok(());
         }
-        "up" => now.up(cfg.volume_step, cfg.volume_max),
-        "down" => now.down(cfg.volume_step),
+        "up" => cur.up(cfg.volume_step, cfg.volume_max),
+        "down" => cur.down(cfg.volume_step),
         n => Volume::new(
             n.parse()
                 .with_context(|| format!("{n:?} is not up, down, get or a number"))?,
             cfg.volume_max,
         ),
     };
-    write_file(&paths.volume_file(), &format!("{}\n", new.percent()))?;
-    pw::apply_volume_live(new)?;
+    write_file(&paths.volume_file(ch), &format!("{}\n", new.percent()))?;
+    pw::apply_volume_live(ch, new)?;
     println!("{}", new.percent());
     Ok(())
 }

@@ -13,7 +13,7 @@ use log::{debug, info, warn};
 use rustix::process::{Pid, Signal, kill_process};
 use signal_hook::consts::{SIGINT, SIGTERM, SIGUSR1};
 use signal_hook::iterator::Signals;
-use wayvr_soundboard_core::{VOLUME_LABEL_ID, Volume};
+use wayvr_soundboard_core::{Channel, Volume, Volumes};
 
 use crate::paths::{PANEL, UNIT};
 
@@ -91,14 +91,14 @@ fn spawn_player(file: &Path, volume: Volume, to_mix: bool) -> Result<Child> {
         .with_context(|| format!("cannot start pw-play for {}", file.display()))
 }
 
-/// Plays `file` to the default output and into the mix sink at the same volume, and blocks
+/// Plays `file` to the default output (Listen volume) and into the mix sink (Send volume), and blocks
 /// until it ends. SIGUSR1 (WayVR sends it when the same button is pressed again), SIGTERM
 /// and SIGINT stop it early.
 ///
 /// # Errors
 /// Fails when the file is missing, the mic cannot be started, or both players fail (for
 /// example because `pw-play` cannot decode the file).
-pub fn play(file: &Path, volume: Volume) -> Result<()> {
+pub fn play(file: &Path, volumes: Volumes) -> Result<()> {
     if !file.is_file() {
         bail!("sound file {} does not exist", file.display());
     }
@@ -118,7 +118,7 @@ pub fn play(file: &Path, volume: Volume) -> Result<()> {
             }
         })
     };
-    let result = run_players(file, volume, &pids, &stopped);
+    let result = run_players(file, volumes, &pids, &stopped);
     handle.close();
     if killer.join().is_err() {
         warn!("signal thread panicked");
@@ -149,13 +149,18 @@ fn register(pids: &Mutex<Vec<Pid>>, stopped: &AtomicBool, child: &Child) {
 
 fn run_players(
     file: &Path,
-    volume: Volume,
+    volumes: Volumes,
     pids: &Mutex<Vec<Pid>>,
     stopped: &AtomicBool,
 ) -> Result<()> {
     ensure_mix()?;
     let mut children = Vec::with_capacity(2);
     for to_mix in [false, true] {
+        let volume = volumes.get(if to_mix {
+            Channel::Send
+        } else {
+            Channel::Listen
+        });
         match spawn_player(file, volume, to_mix) {
             Ok(child) => {
                 register(pids, stopped, &child);
@@ -226,7 +231,8 @@ fn player_pids() -> Vec<Pid> {
 /// signal a second button press sends), so they stop their players and exit cleanly instead
 /// of reporting the killed players as a playback error; leftover players are killed directly.
 pub fn stop_all() -> usize {
-    for pid in play_pids() {
+    let plays = play_pids();
+    for &pid in &plays {
         if let Err(e) = kill_process(pid, Signal::USR1) {
             debug!("play {pid:?}: {e}");
         }
@@ -237,7 +243,8 @@ pub fn stop_all() -> usize {
             debug!("pid {pid:?}: {e}");
         }
     }
-    pids.len()
+    // Each `play` is one sound; stray players without their `play` count on their own.
+    plays.len().max(pids.len() / 2)
 }
 
 /// PipeWire node ids whose `node.name` starts with `prefix`.
@@ -257,9 +264,18 @@ fn node_ids(prefix: &str) -> Result<Vec<u64>> {
         .collect())
 }
 
-/// Applies `volume` to every sound currently playing and updates the panel label.
-pub fn apply_volume_live(volume: Volume) -> Result<()> {
-    for id in node_ids(STREAM_PREFIX)? {
+/// `node.name` prefix of one channel's playback streams (see [`stream_props`]).
+fn channel_prefix(ch: Channel) -> String {
+    let kind = match ch {
+        Channel::Send => "mic",
+        Channel::Listen => "spk",
+    };
+    format!("{STREAM_PREFIX}{kind}_")
+}
+
+/// Applies `volume` to the channel's streams currently playing and updates its panel label.
+pub fn apply_volume_live(ch: Channel, volume: Volume) -> Result<()> {
+    for id in node_ids(&channel_prefix(ch))? {
         if let Err(e) =
             run(Command::new("wpctl").args(["set-volume", &id.to_string(), &volume.factor()]))
         {
@@ -267,16 +283,16 @@ pub fn apply_volume_live(volume: Volume) -> Result<()> {
             debug!("node {id}: {e:#}");
         }
     }
-    update_label(volume);
+    update_label(ch, volume);
     Ok(())
 }
 
 /// Updates the volume label in the WayVR panel. Optional: without `wayvrctl` or a running
 /// WayVR the buttons still work, only the number is not refreshed until the next scan.
-fn update_label(volume: Volume) {
-    let text = format!("Vol {}%", volume.percent());
+fn update_label(ch: Channel, volume: Volume) {
+    let text = format!("{} {}%", ch.title(), volume.percent());
     match Command::new("wayvrctl")
-        .args(["panel-modify", PANEL, VOLUME_LABEL_ID, "set-text", &text])
+        .args(["panel-modify", PANEL, ch.label_id(), "set-text", &text])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -342,6 +358,12 @@ mod tests {
             "{p}"
         );
         assert!(p.contains("node.dont-reconnect = true"), "{p}");
+    }
+
+    #[test]
+    fn channel_prefixes_match_stream_names() {
+        assert!(stream_props("mic", 1, true).contains(&channel_prefix(Channel::Send)));
+        assert!(stream_props("spk", 1, false).contains(&channel_prefix(Channel::Listen)));
     }
 
     #[test]

@@ -14,18 +14,15 @@ use std::path::{Path, PathBuf};
 use quick_xml::escape::escape;
 
 use crate::Error;
-use crate::config::Volume;
+use crate::config::{Channel, Volumes};
 use crate::library::{Library, Sound, label};
-
-/// Element id of the volume label, updated live through `wayvrctl panel-modify`.
-pub const VOLUME_LABEL_ID: &str = "vol_label";
 
 /// What the panel needs besides the library.
 #[derive(Debug, Clone)]
 pub struct PanelSpec {
     panel_name: String,
     exe: PathBuf,
-    volume: Volume,
+    volumes: Volumes,
     label_max_chars: usize,
     page_size: Option<usize>,
     generation: u64,
@@ -51,7 +48,7 @@ impl PanelSpec {
     pub fn new(
         panel_name: &str,
         exe: &Path,
-        volume: Volume,
+        volumes: Volumes,
         label_max_chars: usize,
     ) -> Result<Self, Error> {
         let s = exe
@@ -66,7 +63,7 @@ impl PanelSpec {
         Ok(Self {
             panel_name: panel_name.to_owned(),
             exe: exe.to_path_buf(),
-            volume,
+            volumes,
             label_max_chars,
             page_size: None,
             generation: 0,
@@ -209,16 +206,8 @@ fn header(out: &mut String, spec: &PanelSpec) {
           <div flex_direction="row" gap="8" align_items="center">
 "#,
     );
-    let (down, up, scan) = (spec.cmd("vol down"), spec.cmd("vol up"), spec.cmd("scan"));
+    let scan = spec.cmd("scan");
     let reload = format!("::CustomOverlayReload {}", spec.panel_name);
-    let vol_button = |text, action, tooltip| Button {
-        text,
-        action,
-        tooltip,
-        min_width: 64,
-        min_height: 44,
-        bold: true,
-    };
     let wide_button = |text, action, tooltip| Button {
         text,
         action,
@@ -227,19 +216,39 @@ fn header(out: &mut String, spec: &PanelSpec) {
         min_height: 44,
         bold: false,
     };
-    button(
-        out,
-        &vol_button("Vol -", &down, "Volume down (you and the mic)"),
-    );
-    let _ = writeln!(
-        out,
-        r#"            <label id="{VOLUME_LABEL_ID}" text="Vol {}%" weight="bold" min_width="90" />"#,
-        spec.volume.percent()
-    );
-    button(
-        out,
-        &vol_button("Vol +", &up, "Volume up (you and the mic)"),
-    );
+    // Volume:  [-] Send 100% [+]  [-] Listen 100% [+]
+    out.push_str("            <label text=\"Volume:\" weight=\"bold\" />\n");
+    for ch in Channel::ALL {
+        let (down, up) = (
+            spec.cmd(&format!("vol {} down", ch.name())),
+            spec.cmd(&format!("vol {} up", ch.name())),
+        );
+        let what = match ch {
+            Channel::Send => "what others hear",
+            Channel::Listen => "what you hear",
+        };
+        let (tip_down, tip_up) = (
+            format!("{} down ({what})", ch.title()),
+            format!("{} up ({what})", ch.title()),
+        );
+        let small = |text, action, tooltip| Button {
+            text,
+            action,
+            tooltip,
+            min_width: 44,
+            min_height: 44,
+            bold: true,
+        };
+        button(out, &small("-", &down, &tip_down));
+        let _ = writeln!(
+            out,
+            r#"            <label id="{}" text="{} {}%" weight="bold" min_width="110" />"#,
+            ch.label_id(),
+            ch.title(),
+            spec.volumes.get(ch).percent()
+        );
+        button(out, &small("+", &up, &tip_up));
+    }
     // Rescan on press, reload on release, so the panel and sounds.list stay in step. A press
     // shorter than the scan reloads the old panel; its buttons then refuse to play (stale
     // generation) until Reload is pressed, instead of playing the wrong sound.
@@ -331,6 +340,7 @@ fn pager_row(out: &mut String, p: &Page, page: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Volume;
     use crate::library::Tab;
 
     fn lib() -> Library {
@@ -356,7 +366,10 @@ mod tests {
         PanelSpec::new(
             "sounds",
             Path::new("/home/u/.local/bin/wayvr-soundboard"),
-            Volume::new(80, 150),
+            Volumes {
+                send: Volume::new(80, 150),
+                listen: Volume::new(60, 150),
+            },
             28,
         )
     }
@@ -449,7 +462,7 @@ mod tests {
     fn rejects_shell_unsafe_paths() {
         for bad in ["/a b/x", "/a;rm/x", "/a$(x)/y", ""] {
             assert!(
-                PanelSpec::new("s", Path::new(bad), Volume::DEFAULT, 28).is_err(),
+                PanelSpec::new("s", Path::new(bad), Volumes::default(), 28).is_err(),
                 "{bad}"
             );
         }
@@ -492,7 +505,23 @@ mod tests {
         let xml = render(&lib(), &spec()?);
         assert!(xml.contains("A &amp; B (2)"));
         assert!(xml.contains("two &quot;q&quot;"));
-        assert!(xml.contains(r#"id="vol_label" text="Vol 80%""#));
+        assert!(xml.contains(r#"id="vol_send_label" text="Send 80%""#));
+        assert!(xml.contains(r#"id="vol_listen_label" text="Listen 60%""#));
+        // Title bar order: Volume:, [-], Send, [+], [-], Listen, [+].
+        let order = [
+            "Volume:",
+            "vol send down",
+            "Send 80%",
+            "vol send up",
+            "vol listen down",
+            "Listen 60%",
+            "vol listen up",
+        ];
+        let pos: Vec<usize> = order
+            .iter()
+            .map(|t| xml.find(t).unwrap_or(usize::MAX))
+            .collect();
+        assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
         assert!(xml.contains(r#"<div id="page_0" display="flex""#));
         assert!(xml.contains(r#"<div id="page_1" display="none""#));
         Ok(())

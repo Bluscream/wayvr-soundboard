@@ -9,10 +9,10 @@ pub mod panel;
 
 use std::path::PathBuf;
 
-pub use config::{Config, Volume};
+pub use config::{Channel, Config, Volume, Volumes};
 pub use library::{Library, Sound, Tab, scan};
 pub use list::{MARKER, is_generated};
-pub use panel::{PanelSpec, VOLUME_LABEL_ID, render};
+pub use panel::{PanelSpec, render};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]

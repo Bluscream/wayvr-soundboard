@@ -82,9 +82,8 @@
   VR has room, so a tab shows all its sounds at once; set `page_size` to page big tabs instead.
 - **Plays into your mic, with your voice.** Sounds go to a virtual microphone, *VR Soundboard Mic*,
   that also carries your real microphone. Apps just record from it.
-- **You always hear what others hear.** One shared volume for your headset and the mic, adjustable
-  in VR with **Vol −** / **Vol +**. Nobody can blast sounds at others while keeping it quiet for
-  themselves.
+- **Two volumes, right in VR.** *Send* sets how loud sounds go into the mic (what others hear),
+  *Listen* how loud you hear them yourself. Each has its own **−** / **+** in the title bar.
 - **Tap again to stop.** Pressing a playing sound's button stops it; **Stop** stops everything.
 - **App routing.** `wayvr-soundboard route VRChat.exe` switches an app to the soundboard mic right
   away (it stays connected even if the mic restarts) and remembers it from your next login on.
@@ -110,7 +109,8 @@ your real mic (default source) ──── voice loopback ────┐
   device is always preferred as your default.
 - It generates a WayVR custom panel (`~/.config/wayvr/theme/gui/wayvr-soundboard.xml`) whose
   buttons call `wayvr-soundboard play <id>`.
-- Each sound is played twice at the same volume: once to your normal output, once into the mix.
+- Each sound is played twice: once to your normal output at the *Listen* volume, once into the mix at
+  the *Send* volume.
 
 Your main audio is never restarted, and your real devices' settings are not touched.
 
@@ -121,7 +121,7 @@ Your main audio is never restarted, and your real devices' settings are not touc
 | Linux (x86_64 or aarch64) with **PipeWire** + **WirePlumber** | The virtual mic and playback (`pipewire`, `pw-play`, `pw-link`, `pw-dump`, `pw-metadata`, `wpctl` ship with PipeWire). mp3 and opus playback needs a recent libsndfile (any current distro). |
 | **systemd** user session | Runs the virtual mic in the background |
 | **[WayVR](https://github.com/wayvr-org/wayvr)** | Shows the panel in VR (tested with 26.8) |
-| *Optional:* `wayvrctl` from the [WayVR releases](https://github.com/wayvr-org/wayvr/releases) | Live volume number in the panel |
+| *Optional:* `wayvrctl` from the [WayVR releases](https://github.com/wayvr-org/wayvr/releases) | Live volume numbers in the panel |
 
 WayVR and PipeWire are Linux-only, so this tool is too.
 
@@ -196,7 +196,8 @@ again after restarting the app.
 | Sound button | Plays the sound to you and into the mic. Press it again while it plays to stop it. |
 | Tab buttons | Switch folder. The highlighted tab is the current one; the number is how many sounds it has. |
 | **‹ Prev** / **Next ›** | Only with `page_size` set: page through big tabs. |
-| **Vol −** / **Vol +** | Shared volume for you and the mic, in steps of 10 % (0-150 %). Applies to sounds already playing too. |
+| **Volume: − Send % +** | How loud sounds go into the mic (what others hear), in steps of 10 % (0-150 %). |
+| **− Listen % +** | How loud you hear the sounds yourself. Both apply to sounds already playing too. |
 | **Rescan folder** | Picks up added or removed sounds and folders, then reloads the panel. |
 | **Reload** | Re-reads the panel from disk. |
 | **Stop** | Stops every sound. |
@@ -236,7 +237,7 @@ Soundboard/
 | `wayvr-soundboard scan` | Rescans the folders and rewrites the panel. |
 | `wayvr-soundboard play ID\|FILE` | Plays a sound by panel id or file path (`./123` for a file named `123`). |
 | `wayvr-soundboard stop` | Stops all soundboard sounds. |
-| `wayvr-soundboard vol [up\|down\|get\|PERCENT]` | Shows or changes the shared volume. |
+| `wayvr-soundboard vol [send\|listen] [up\|down\|get\|PERCENT]` | `vol` shows both volumes; `vol send up`, `vol listen 80`, … change one. |
 | `wayvr-soundboard route APP` | Switches an app to the soundboard mic now and remembers it from the next login on. |
 | `wayvr-soundboard uninstall [--purge]` | Removes everything it created; `--purge` also deletes the config. |
 
@@ -249,7 +250,7 @@ Add `RUST_LOG=debug` in front of any command for detailed output.
 ```toml
 sound_dirs = ["/home/me/Music/Soundboard"]  # folders to scan
 split_dirs = ["Sounds"]     # top-level folders whose subfolders become separate tabs
-volume_step = 10            # percent per Vol -/+ press
+volume_step = 10            # percent per -/+ press
 volume_max = 150            # above 100 amplifies and may distort
 label_max_chars = 28        # longer names are shortened with "…"
 # page_size = 30            # optional: paginate tabs with Prev/Next (off by default)
@@ -267,7 +268,7 @@ config file also sets `custom_panels`.
 | File | Purpose |
 | :--- | :--- |
 | `~/.config/wayvr-soundboard/config.toml` | Settings |
-| `~/.config/wayvr-soundboard/volume` | Current volume |
+| `~/.config/wayvr-soundboard/volume-send`, `volume-listen` | Current volumes |
 | `~/.config/wayvr-soundboard/sounds.list` | Button id → file |
 | `~/.config/wayvr/theme/gui/wayvr-soundboard.xml` | The generated panel |
 | `~/.config/wayvr/conf.d/wayvr-soundboard.yaml` | Registers the panels with WayVR |
@@ -280,7 +281,7 @@ config file also sets `custom_panels`.
 ## Updating and uninstalling
 
 **Update:** run the install one-liner again (or update the package and run
-`wayvr-soundboard install` once). Your config and volume are kept.
+`wayvr-soundboard install` once). Your config and volumes are kept.
 
 **Uninstall:**
 
@@ -331,9 +332,9 @@ Add them to `extra_panels` in the config (or `install --extra-panel NAME`) and r
 </details>
 
 <details>
-<summary><b>The volume number doesn't change</b></summary>
+<summary><b>The volume numbers don't change</b></summary>
 
-The volume itself changes; the number needs `wayvrctl` on your `PATH`. Without it, it updates on the
+The volume itself changes; the numbers need `wayvrctl` on your `PATH`. Without it, it updates on the
 next **Rescan folder**.
 </details>
 
