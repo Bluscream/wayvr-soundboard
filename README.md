@@ -30,21 +30,49 @@
 
 ---
 
+## Screenshots
+
+<details>
+<summary><b>Show screenshots</b> (3)</summary>
+<br>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/panel.png" alt="Soundboard panel with tabs and pages" width="100%"></td>
+    <td align="center" width="50%"><img src="docs/screenshots/volume-controls.png" alt="Volume controls in the title bar, seen in VR" width="100%"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>The panel</b> · tabs from folders, 30 buttons per page (WayVR default theme)</sub></td>
+    <td align="center"><sub><b>Volume controls</b> · Vol − / Vol + and Rescan, seen through the headset</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/watch.png" alt="WayVR watch with the soundboard bell button" width="100%"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Watch button</b> · the bell opens the soundboard</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+</details>
+
 ## Contents
 
-1. [Features](#features)
-2. [How it works](#how-it-works)
-3. [Requirements](#requirements)
-4. [Install](#install)
-5. [First-time setup](#first-time-setup)
-6. [Using the soundboard](#using-the-soundboard)
-7. [Organising your sounds](#organising-your-sounds)
-8. [Commands](#commands)
-9. [Configuration](#configuration)
-10. [Updating and uninstalling](#updating-and-uninstalling)
-11. [Troubleshooting](#troubleshooting)
-12. [Development](#development)
-13. [License](#license)
+1. [Screenshots](#screenshots)
+2. [Features](#features)
+3. [How it works](#how-it-works)
+4. [Requirements](#requirements)
+5. [Install](#install)
+6. [First-time setup](#first-time-setup)
+7. [Using the soundboard](#using-the-soundboard)
+8. [Organising your sounds](#organising-your-sounds)
+9. [Commands](#commands)
+10. [Configuration](#configuration)
+11. [Updating and uninstalling](#updating-and-uninstalling)
+12. [Troubleshooting](#troubleshooting)
+13. [Development](#development)
+14. [License](#license)
 
 ## Features
 
@@ -144,11 +172,6 @@ Open `~/.config/wayvr/theme/gui/watch.xml` and add this button next to your othe
 </Button>
 ```
 
-<p align="center">
-  <img src="docs/screenshots/watch.png" alt="WayVR watch with the soundboard bell button" width="420"><br>
-  <sub>The bell button on the watch opens the soundboard.</sub>
-</p>
-
 ### 3. Point your apps at the soundboard mic
 
 Either select **VR Soundboard Mic** as the microphone in the app, or let the tool do it:
@@ -168,11 +191,6 @@ again after restarting the app.
 > microphone, so it would record itself and feed back.
 
 ## Using the soundboard
-
-<p align="center">
-  <img src="docs/screenshots/volume-controls.png" alt="Title bar with Vol -, Vol 100%, Vol + and Rescan folder" width="640"><br>
-  <sub>The same panel seen through the headset, with a custom WayVR colour theme.</sub>
-</p>
 
 | Control | What it does |
 | :--- | :--- |
