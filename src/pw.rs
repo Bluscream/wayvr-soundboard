@@ -61,6 +61,17 @@ fn ensure_mix() -> Result<()> {
     bail!("the virtual mic ({MIX_SINK}) did not appear; check `systemctl --user status {UNIT}`")
 }
 
+/// `pw-play -P` properties for one soundboard stream.
+///
+/// `state.restore-props = false`: otherwise WirePlumber remembers a live volume change as the
+/// volume of *every* future `pw-play` stream and overrides `--volume` with it.
+fn stream_props(kind: &str, pid: u32, to_mix: bool) -> String {
+    format!(
+        "{{ node.name = {STREAM_PREFIX}{kind}_{pid} node.dont-reconnect = {to_mix} \
+         state.restore-props = false }}"
+    )
+}
+
 fn spawn_player(file: &Path, volume: Volume, to_mix: bool) -> Result<Child> {
     let mut cmd = Command::new("pw-play");
     let kind = if to_mix { "mic" } else { "spk" };
@@ -68,11 +79,10 @@ fn spawn_player(file: &Path, volume: Volume, to_mix: bool) -> Result<Child> {
     if to_mix {
         cmd.args(["--target", MIX_SINK]);
     }
-    let props = format!(
-        "{{ node.name = {STREAM_PREFIX}{kind}_{} node.dont-reconnect = {to_mix} }}",
-        std::process::id()
-    );
-    cmd.arg("-P").arg(props).arg(file).stdin(Stdio::null());
+    cmd.arg("-P")
+        .arg(stream_props(kind, std::process::id(), to_mix))
+        .arg(file)
+        .stdin(Stdio::null());
     cmd.spawn()
         .with_context(|| format!("cannot start pw-play for {}", file.display()))
 }
@@ -242,4 +252,22 @@ pub fn relink_app(node_name: &str) -> Result<usize> {
         }
     }
     Ok(rewired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streams_opt_out_of_wireplumber_volume_memory() {
+        // Regression: a live `vol 50` was stored by WirePlumber for all pw-play streams and
+        // silently forced every later sound to 50%.
+        let p = stream_props("mic", 42, true);
+        assert!(p.contains("state.restore-props = false"), "{p}");
+        assert!(
+            p.contains(&format!("node.name = {STREAM_PREFIX}mic_42")),
+            "{p}"
+        );
+        assert!(p.contains("node.dont-reconnect = true"), "{p}");
+    }
 }
