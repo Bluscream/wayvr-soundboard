@@ -116,7 +116,7 @@ After installing a package, run `wayvr-soundboard install --sounds ~/Music/Sound
 
 | Where | How |
 | :--- | :--- |
-| **Homebrew** (great on Bazzite and other immutable distros) | `brew tap bluscream/wayvr-soundboard https://github.com/Bluscream/wayvr-soundboard && brew install wayvr-soundboard` |
+| **Homebrew** (great on Bazzite and other immutable distros) | `brew tap bluscream/wayvr-soundboard https://github.com/Bluscream/wayvr-soundboard && brew trust bluscream/wayvr-soundboard && brew install wayvr-soundboard` |
 | **Nix** | `nix profile install github:Bluscream/wayvr-soundboard` |
 | **Arch Linux** | Not on the AUR yet. Build the included PKGBUILD: `git clone https://github.com/Bluscream/wayvr-soundboard && cd wayvr-soundboard/packaging/aur/wayvr-soundboard-bin && makepkg -si` (or `wayvr-soundboard` to build from source, `wayvr-soundboard-git` for the latest commit) |
 | **Cargo** | `cargo install --git https://github.com/Bluscream/wayvr-soundboard --locked` |

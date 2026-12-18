@@ -1,5 +1,6 @@
 # Homebrew (Linuxbrew) formula, e.g. for Bazzite / immutable distros.
 # This repository doubles as a tap: brew tap bluscream/wayvr-soundboard https://github.com/Bluscream/wayvr-soundboard
+#   then: brew trust bluscream/wayvr-soundboard && brew install wayvr-soundboard
 class WayvrSoundboard < Formula
   desc "Soundboard panel for WayVR that plays into a PipeWire virtual microphone"
   homepage "https://github.com/Bluscream/wayvr-soundboard"
